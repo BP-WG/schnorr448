@@ -3,7 +3,7 @@
 *__NB: The library has not undergone a full audit yet; use it at your own risks.
 It is strictly advised against using the library in any production system.__*
 
-A minimal, human-auditable, native Zig implementation of **hedged deterministic SHA-256 Schnorr signatures** and **HMAC-SHA256 BIP-32-like hierarchical key derivation** over the **Decaf448** prime-order elliptic curve group ([RFC 9496](https://www.rfc-editor.org/rfc/rfc9496)), built strictly on top of [`decaf448.zig`](https://github.com/cyphernet-labs/decaf448.zig). Exports both a pure Zig module (`decaf448_schnorr_bip32`) and a freestanding static C library (`libdecaf448_schnorr_bip32.a` + `include/decaf448_schnorr_bip32.h`).
+A minimal, human-auditable, native Zig implementation of **hedged deterministic SHA-256 Schnorr signatures** and **HMAC-SHA256 BIP-32-like hierarchical key derivation** over the **Decaf448** prime-order elliptic curve group ([RFC 9496](https://www.rfc-editor.org/rfc/rfc9496)), built strictly on top of [`decaf448.zig`](https://github.com/cyphernet-labs/decaf448.zig). Exports a pure Zig module (`decaf448_schnorr_bip32`), a freestanding static C library (`libdecaf448_schnorr_bip32.a` + `include/decaf448_schnorr_bip32.h`), and zero-dependency `#[no_std]` Rust crates (`schnorr448-ffi` + `schnorr448`).
 
 Designed for security-critical systems, hardware wallets, and bare-metal embedded targets:
 
@@ -101,6 +101,10 @@ zig build test -Doptimize=ReleaseFast --summary all
 # Verify freestanding 32-bit MCU cross-compilation (ARM Cortex-M4, zero libc)
 zig build check-embedded -Doptimize=ReleaseFast
 zig build check-embedded -Doptimize=ReleaseSmall
+
+# Build and test Rust crates (`schnorr448-ffi` and `schnorr448`, including `no_std`)
+cargo test --workspace
+cargo test --workspace --no-default-features
 ```
 
 ---
@@ -195,6 +199,32 @@ All 6 exported symbols use typed wrapper structs (`decaf448_sig_t` 112 B, `decaf
 Status codes:
 - Shared (`decaf448_status_t`, from `decaf448.h`): `DECAF448_OK (0)`, `DECAF448_ERR_NULL_PTR (-1)`, `DECAF448_ERR_INVALID_KEY (-4)`
 - Protocol (`decaf448_proto_status_t`): `DECAF448_ERR_INVALID_SIG (-100)`, `DECAF448_ERR_VERIFY_FAILED (-101)`, `DECAF448_ERR_INVALID_SEED (-102)`, `DECAF448_ERR_HARDENED_PUB (-103)`, `DECAF448_ERR_DERIVATION (-104)`
+
+### Rust Crates (`schnorr448` & `schnorr448-ffi`)
+
+The workspace under `crates/` provides two `#![no_std]`-compatible crates with zero external Rust dependencies:
+
+- `crates/schnorr448-ffi`: Raw `#[repr(C)]` FFI bindings for `include/decaf448_schnorr_bip32.h` and `include/decaf448.h`. Compiles `libdecaf448_schnorr_bip32.a` and `libdecaf448.a` automatically into Cargo's `OUT_DIR` via `zig build-lib` (or links prebuilt archives when `SCHNORR448_LIB_DIR` is set).
+- `crates/schnorr448`: Safe, zero-allocation native Rust API (`SecretKey`, `PublicKey`, `Keypair`, `Tweak`, `Signature`, `ExtendedSecretKey` / `Xprv`, `ExtendedPublicKey` / `Xpub`, `ChildIndex`, and `decaf448::{Scalar, Element}`) with automatic `Drop` zeroization (`decaf448_zeroize`), constant-time secret comparisons, and redacted `Debug` formatting.
+
+```rust
+use schnorr448::{AuxRand, ChildIndex, Digest, Error, Xprv};
+
+pub fn example(seed: &[u8], digest: &Digest, aux_rand: Option<&AuxRand>) -> Result<(), Error> {
+    let master = Xprv::master_from_seed(seed)?;
+
+    // Hardened account derivation: m / 44'
+    let account = master.derive_child(ChildIndex::hardened(44)?)?;
+    let account_xpub = account.to_extended_public();
+
+    // Non-hardened homomorphic derivation: m / 44' / 7
+    let child = account.derive_child(ChildIndex::normal(7)?)?;
+    let child_xpub = account_xpub.derive_child(ChildIndex::normal(7)?)?;
+
+    let sig = child.sign(digest, aux_rand)?;
+    child_xpub.verify(digest, &sig)
+}
+```
 
 ---
 
