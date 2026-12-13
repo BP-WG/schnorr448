@@ -1,8 +1,9 @@
 //! Safe, zeroizing, `#[no_std]`-compatible Rust API for **hedged deterministic
 //! SHA-256 Schnorr signatures**, **HMAC-SHA256 BIP-32-like hierarchical key
-//! derivation**, and **MuSig2*** (BIP-0327 $n$-of-$n$ two-round Schnorr
+//! derivation**, and **MuSig2*** ($n$-of-$n$ two-round Schnorr
 //! multi-signatures) over the RFC 9496 **Decaf448** prime-order elliptic curve
-//! group.
+//! group. This profile adapts BIPs 32, 340 and 327 with its own transcripts
+//! and wire formats.
 //!
 //! Built on top of [`schnorr448_ffi`], delegating all finite-field, scalar,
 //! curve, encoding, transcript hashing, and constant-time secret wiping to the

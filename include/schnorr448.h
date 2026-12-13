@@ -1,7 +1,8 @@
 /*
  * Decaf448 hedged deterministic SHA-256 Schnorr signatures, HMAC-SHA256
- * BIP-32-like hierarchical key derivation, and MuSig2* (BIP-0327) n-of-n
- * two-round Schnorr multi-signature C API (`libschnorr448.a`).
+ * BIP-32-like hierarchical key derivation, and n-of-n MuSig2* C API
+ * (`libschnorr448.a`). The algorithms adapt BIPs 32, 340 and 327 to
+ * Decaf448 with project-specific transcripts and wire formats.
  *
  * Freestanding C99/C11 header requiring only <stddef.h>, <stdint.h>, and
  * "decaf448.h". The library has no libc runtime dependency and performs no
@@ -18,11 +19,9 @@
  * - Public keys (decaf448_pubkey_t): 56-byte canonical RFC 9496 encodings of
  *   non-identity group elements P = x * G (invalid encodings and identity are
  *   rejected).
- * - Uniform scalar expansion: All Schnorr nonces, challenges, BIP-32 master
- *   keys, child tweaks, and MuSig2 scalars (a_i, b, k1, k2, e) are expanded
- *   via 4 counter-mode SHA-256 or HMAC-SHA256 blocks (112 bytes) and reduced
- *   modulo l (RFC 9496 Section 5.4 wide reduction, statistical bias < 2^-448)
- *   under pairwise-distinct domain tags.
+ * - Scalar expansion uses the first 112 bytes of four domain-separated
+ *   SHA-256 or HMAC-SHA256 blocks, reduced modulo l in little-endian order.
+ *   This profile uses a wider input than the 64 bytes in RFC 9496 Section 5.4.
  * - Schnorr signatures (schnorr448_sig_t): 112-byte canonical (R || s) encoding
  *   over fixed 32-byte pre-hashed digests (schnorr448_digest_t), where R is a
  *   56-byte canonical Decaf448 element encoding and s is a 56-byte canonical
@@ -40,7 +39,7 @@
  * - MuSig2* multi-signatures (modeled on BIP-0327): Cached-context two-round
  *   n-of-n signing using fixed-size stack structs (schnorr448_musig2_keyagg_ctx_t,
  *   schnorr448_musig2_session_t, schnorr448_musig2_secnonce_t). Aggregated
- *   signatures are standard 112-byte (R || s) Decaf448 Schnorr signatures
+ *   signatures use this library's 112-byte (R || s) Decaf448 Schnorr format
  *   verifiable directly with schnorr448_verify(). All aggregate key tweaks are
  *   plain additive tweaks Q' = Q + t * G, tacc' = (tacc + t) mod l.
  *
@@ -63,14 +62,9 @@
  *   input pointer (e.g., out_child == parent, out_ctx == ctx, or overlapping
  *   buffers) is always safe and produces identical results to non-aliased
  *   buffers.
- * - Constant-time execution & secret zeroization: All operations touching
- *   secret keys, nonces, seeds, PRKs, or secret-derived tweaks execute in
- *   constant time with respect to secret inputs (no secret-dependent branches
- *   or secret-indexed table lookups; aux_rand masking follows an identical
- *   branchless path whether aux_rand is NULL or non-NULL). All internal secret
- *   temporaries (scalars, nonces, masked keys, PRKs, tweaks, and SHA-256 /
- *   HMAC-SHA256 states) are securely wiped before returning on both success
- *   and error paths. Callers may wipe key/nonce structs with decaf448_zeroize().
+ * - Timing descriptions below express design goals for valid inputs and
+ *   fixed public parameters. Assurance depends on the target and toolchain.
+ *   Clear caller-owned secrets with decaf448_zeroize().
  */
 
 #ifndef SCHNORR448_H
@@ -161,6 +155,8 @@ typedef struct {
 /*
  * Cached MuSig2* key-aggregation context (200 bytes).
  * second_key is all zeros when all participant public keys are identical.
+ * Build this context and the session locally from agreed inputs. The caller
+ * checks membership and matches each signer to its nonce and partial.
  */
 typedef struct {
     decaf448_pubkey_t agg_pubkey;
@@ -187,11 +183,10 @@ typedef struct {
  * signature to out_sig.
  *
  * Nonce derivation masks sk with a tagged SHA-256 expansion of aux_rand
- * ("decaf448/schnorr/aux") along an identical branchless path whether aux_rand
- * is NULL or non-NULL; passing aux_rand == NULL is equivalent to 32 zero bytes
+ * ("decaf448/schnorr/aux"). Passing aux_rand == NULL is equivalent to 32 zero bytes
  * and yields purely deterministic signatures. Both the nonce k
  * ("decaf448/schnorr/nonce") and challenge e ("decaf448/schnorr/challenge")
- * are uniformly expanded to 112 bytes and reduced modulo l, computing
+ * are expanded to 112 bytes and reduced modulo l, computing
  * R = k * G and s = (k + e * x) mod l.
  *
  * Constant-time with respect to sk, aux_rand, and the internal nonce k.
@@ -288,7 +283,7 @@ int schnorr448_bip32_xpub_from_xprv(
  * Supports both hardened (index >= SCHNORR448_HARDENED_BIT, hashing
  * 0x00 || parent->seckey || be32(index)) and non-hardened
  * (index < SCHNORR448_HARDENED_BIT, hashing 0x01 || parent_pk || be32(index))
- * derivation with HMAC-SHA256 keyed by parent->chain_code. Expands a uniform
+ * derivation with HMAC-SHA256 keyed by parent->chain_code. Expands a
  * 112-byte tweak ("decaf448/bip32/tweak") reduced modulo l, derives the child
  * chain code ("decaf448/bip32/chain" || 0x01), and computes
  * out_child->seckey = (parent->seckey + tweak) mod l.
@@ -317,7 +312,7 @@ int schnorr448_bip32_derive_xprv(
  * for any non-hardened index, xpub(derive_xprv(xprv, index)) equals
  * derive_xpub(xpub(xprv), index) in both pubkey and chain_code. Computes
  * PRK = HMAC-SHA256(parent->chain_code, 0x01 || parent->pubkey || be32(index)),
- * expands the uniform 112-byte tweak ("decaf448/bip32/tweak") reduced modulo l,
+ * expands the 112-byte tweak ("decaf448/bip32/tweak") reduced modulo l,
  * derives the child chain code ("decaf448/bip32/chain" || 0x01), and computes
  * out_child->pubkey = parent->pubkey + tweak * G.
  *
@@ -593,9 +588,9 @@ int schnorr448_musig2_partial_verify(
 );
 
 /*
- * Aggregate count partial signatures psigs[] for session into a standard
- * 112-byte (R || s) Decaf448 Schnorr signature out_sig natively verifiable
- * by schnorr448_verify(&session->keyagg_ctx.agg_pubkey, digest, out_sig).
+ * Aggregate count partial signatures psigs[] for session into a 112-byte
+ * (R || s) Decaf448 Schnorr signature out_sig. Check the result with
+ * schnorr448_verify(&session->keyagg_ctx.agg_pubkey, digest, out_sig).
  *
  * Computes s = (sum(psigs[i]) + e * tweak_acc) mod l and copies
  * session->final_nonce to out_sig->bytes[0..55]. Safe if out_sig overlaps
@@ -619,8 +614,8 @@ int schnorr448_musig2_partial_sig_agg(
  * no persistent secnonce state or RNG.
  *
  * Derives (k1, k2) deterministically (or hedged with optional 32-byte
- * aux_rand, where aux_rand == NULL executes the exact same branchless masking
- * path as 32 zero bytes) from sk, aggothernonce (co-signers' aggregated nonce,
+ * aux_rand, where NULL gives the same result as 32 zero bytes) from sk,
+ * aggothernonce (co-signers' aggregated nonce,
  * decoded via cpoint_ext so identity components are accepted), keyagg_ctx,
  * and digest, writing the signer's public nonce to out_pubnonce and partial
  * signature to out_psig.

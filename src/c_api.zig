@@ -747,7 +747,7 @@ pub export fn schnorr448_musig2_partial_verify(
     return SCHNORR448_OK;
 }
 
-/// Aggregates `count` partial signatures into a standard 112-byte Schnorr
+/// Aggregates `count` partial signatures into a 112-byte Schnorr
 /// signature `out_sig`. Rejects `null` pointers regardless of `count`; stages
 /// output locally so `out_sig` may overlap `psigs[]` or `session`.
 pub export fn schnorr448_musig2_partial_sig_agg(

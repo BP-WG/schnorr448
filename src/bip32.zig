@@ -4,7 +4,7 @@
 //! Protocol transcripts (all domain tags defined in `hash.zig`):
 //! - Master derivation from `seed` (`seed.len >= MIN_SEED_LEN`):
 //!   - `PRK = HMAC-SHA256("decaf448/bip32/master", seed)`
-//!   - `sk  = expandHmacToScalar(PRK, "decaf448/bip32/tweak")` (112-byte uniform
+//!   - `sk  = expandHmacToScalar(PRK, "decaf448/bip32/tweak")` (112-byte
 //!     counter-mode expansion reduced mod `l`; zero rejected as `DerivationFailed`)
 //!   - `cc  = HMAC-SHA256(PRK, "decaf448/bip32/chain" || 0x01)`
 //! - Child derivation at 32-bit big-endian `index`:
@@ -71,7 +71,7 @@ pub const DerivedPublicChild = struct {
 /// non-hardened child indices (`< 0x8000_0000`).
 pub const HARDENED_BIT: u32 = 0x8000_0000;
 
-/// Minimum permitted master seed length in bytes (128 bits of entropy floor).
+/// Minimum permitted master seed length in bytes. Callers supply the entropy.
 pub const MIN_SEED_LEN: usize = 16;
 
 const HARDENED_PREFIX: [1]u8 = .{0x00};

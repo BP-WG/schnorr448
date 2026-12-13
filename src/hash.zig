@@ -1,4 +1,4 @@
-//! Domain-separated SHA-256 transcript hashing, 112-byte uniform scalar
+//! Domain-separated SHA-256 transcript hashing, 112-byte wide scalar
 //! expansion, and explicitly zeroizing HMAC-SHA256 primitives for Decaf448
 //! Schnorr signatures, BIP-32 hierarchical key derivation, and MuSig2
 //! multi-signatures.
@@ -7,8 +7,8 @@
 //! - Freestanding Zig: no libc, no heap allocator, bounded stack usage.
 //! - All domain-separation tags live in `tags`; tagged hashes precompute the
 //!   64-byte BIP-340 prefix `SHA256(tag) || SHA256(tag)` at `comptime`.
-//! - Scalar expansions generate 4 counter blocks (128 B -> 112 B, bias `< 2^-448`)
-//!   and reduce via `decaf448.Scalar.fromBytesWide`.
+//! - Scalar expansions take 112 bytes from four counter blocks. For uniform
+//!   input to the reduction alone, the statistical distance is below 2^-452.
 //! - Every secret stack temporary is wiped via `defer std.crypto.secureZero`.
 
 const std = @import("std");
@@ -80,7 +80,7 @@ fn expandTaggedBlocks(comptime tag: []const u8, chunks: []const []const u8, comp
     }
 }
 
-/// Expands `chunks` under `tag` via `counter = 0..3` (112 B) to a uniform
+/// Expands `chunks` under `tag` via `counter = 0..3` (112 B) to a
 /// canonical `decaf448.Scalar`, wiping all hash states and scratch buffers.
 pub fn expandTaggedToScalar(comptime tag: []const u8, chunks: []const []const u8) decaf448.Scalar {
     var buf: [128]u8 = undefined;
@@ -89,7 +89,7 @@ pub fn expandTaggedToScalar(comptime tag: []const u8, chunks: []const []const u8
     return decaf448.Scalar.fromBytesWide(buf[0..112].*);
 }
 
-/// Expands `chunks` under `tag` via `counter = 0..1` into 56 uniform bytes
+/// Expands `chunks` under `tag` via `counter = 0..1` into 56 bytes
 /// (used for hedged nonce masking), wiping all hash states and scratch buffers.
 pub fn expandTagged56(comptime tag: []const u8, chunks: []const []const u8) [56]u8 {
     var buf: [64]u8 = undefined;
@@ -141,7 +141,7 @@ pub fn hmacSha256(key: []const u8, chunks: []const []const u8) [32]u8 {
 }
 
 /// Expands `prk` under `domain` via `HMAC-SHA256(prk, domain || counter)` for
-/// `counter = 1..4` (112 B) to a uniform canonical `decaf448.Scalar`, wiping
+/// `counter = 1..4` (112 B) to a canonical `decaf448.Scalar`, wiping
 /// all intermediate buffers and HMAC states.
 pub fn expandHmacToScalar(prk: [32]u8, comptime domain: []const u8) decaf448.Scalar {
     var buf: [128]u8 = undefined;
@@ -258,6 +258,19 @@ test "tagHash and taggedSha256 match manual SHA256(SHA256(tag) || SHA256(tag) ||
     try testing.expectEqualSlices(u8, &a, &b);
 }
 
+test "BIP 340 vector 0 challenge transcript, tagged hash only" {
+    // R.x, P.x and m from bitcoin/bips bip-0340/test-vectors.csv.
+    // Expected hash computed separately with Python hashlib.sha256.
+    var r: [32]u8 = undefined;
+    var pk: [32]u8 = undefined;
+    const message: [32]u8 = @splat(0);
+    var expected: [32]u8 = undefined;
+    _ = try std.fmt.hexToBytes(&r, "e907831f80848d1069a5371b402410364bdf1c5f8307b0084c55f1ce2dca8215");
+    _ = try std.fmt.hexToBytes(&pk, "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9");
+    _ = try std.fmt.hexToBytes(&expected, "6bb6b93a91f2ecc0cd924f4f9baabb5e6eb21745bb00f2cebdaac908bb5d86ce");
+    try testing.expectEqual(expected, taggedSha256("BIP0340/challenge", &.{ &r, &pk, &message }));
+}
+
 test "expandTaggedToScalar matches manual counter-mode 0..3 taggedSha256 + fromBytesWide" {
     const long_chunk: [73]u8 = @splat('A');
     const chunk_sets: []const []const []const u8 = &.{
@@ -321,46 +334,46 @@ test "expandTagged56 matches manual counter-mode 0..1 taggedSha256" {
     }
 }
 
-test "hmacSha256 matches RFC 4231 test cases and std.crypto HmacSha256" {
-    // RFC 4231 Test Case 1
-    {
-        const key: [20]u8 = @splat(0x0b);
-        var expected: [32]u8 = undefined;
-        _ = try std.fmt.hexToBytes(
-            &expected,
-            "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7",
-        );
-        const actual = hmacSha256(&key, &.{"Hi There"});
-        try testing.expectEqualSlices(u8, &expected, &actual);
-    }
+fn expectHmacVector(key: []const u8, data: []const u8, comptime hex: []const u8) !void {
+    var expected: [hex.len / 2]u8 = undefined;
+    _ = try std.fmt.hexToBytes(&expected, hex);
+    const mac = hmacSha256(key, &.{data});
+    try testing.expectEqualSlices(u8, &expected, mac[0..expected.len]);
+}
 
-    // RFC 4231 Test Case 2
-    {
-        var expected: [32]u8 = undefined;
-        _ = try std.fmt.hexToBytes(
-            &expected,
-            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843",
-        );
-        const actual = hmacSha256("Jefe", &.{"what do ya want for nothing?"});
-        try testing.expectEqualSlices(u8, &expected, &actual);
-    }
+test "RFC 4231 sections 4.2 through 4.8, all seven HMAC-SHA256 cases" {
+    const key1: [20]u8 = @splat(0x0b);
+    try expectHmacVector(&key1, "Hi There", "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7");
+    try expectHmacVector("Jefe", "what do ya want for nothing?", "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
 
-    // RFC 4231 Test Case 6 (131-byte key > 64-byte SHA-256 block size)
-    {
-        const key: [131]u8 = @splat(0xaa);
-        var expected: [32]u8 = undefined;
-        _ = try std.fmt.hexToBytes(
-            &expected,
-            "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54",
-        );
-        const actual = hmacSha256(
-            &key,
-            &.{"Test Using Larger Than Block-Size Key - Hash Key First"},
-        );
-        try testing.expectEqualSlices(u8, &expected, &actual);
-    }
+    const key3: [20]u8 = @splat(0xaa);
+    const data3: [50]u8 = @splat(0xdd);
+    try expectHmacVector(&key3, &data3, "773ea91e36800e46854db8ebd09181a72959098b3ef8c122d9635514ced565fe");
 
-    // Cross-check against std.crypto HmacSha256 across key sizes and chunk layouts.
+    var key4: [25]u8 = undefined;
+    for (&key4, 1..) |*byte, i| byte.* = @intCast(i);
+    const data4: [50]u8 = @splat(0xcd);
+    try expectHmacVector(&key4, &data4, "82558a389a443c0ea4cc819899f2083a85f0faa3e578f8077a2e3ff46729665b");
+
+    // Case 5 publishes only the first 128 bits.
+    const key5: [20]u8 = @splat(0x0c);
+    try expectHmacVector(&key5, "Test With Truncation", "a3b6167473100ee06e0c796c2955552b");
+
+    const long_key: [131]u8 = @splat(0xaa);
+    try expectHmacVector(
+        &long_key,
+        "Test Using Larger Than Block-Size Key - Hash Key First",
+        "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54",
+    );
+    try expectHmacVector(
+        &long_key,
+        "This is a test using a larger than block-size key and a larger than block-size data. " ++
+            "The key needs to be hashed before being used by the HMAC algorithm.",
+        "9b09ffa71b942fcb27635fbcd5b0e944bfdc63644f0713938a7f51535c3a35e2",
+    );
+}
+
+test "hmacSha256 matches std.crypto HmacSha256 across key sizes and chunk layouts" {
     var key_storage: [131]u8 = undefined;
     for (0..key_storage.len) |i| key_storage[i] = @truncate(i * 37 + 11);
 

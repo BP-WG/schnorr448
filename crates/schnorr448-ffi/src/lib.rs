@@ -22,7 +22,7 @@ use core::{
 
 /// Canonical encoded scalar length in bytes (`DECAF448_SCALAR_LEN`).
 pub const DECAF448_SCALAR_LEN: usize = 56;
-/// Wide unreduced scalar length in bytes (`DECAF448_WIDE_SCALAR_LEN`, RFC 9496 §5.4).
+/// Wide scalar input length in bytes for the decaf448 C API.
 pub const DECAF448_WIDE_SCALAR_LEN: usize = 112;
 /// Canonical encoded Decaf448 group element length in bytes (`DECAF448_ELEMENT_LEN`).
 pub const DECAF448_ELEMENT_LEN: usize = 56;
@@ -630,7 +630,7 @@ unsafe extern "C" {
         session: *const schnorr448_musig2_session_t,
     ) -> c_int;
 
-    /// Aggregate `count` partial signatures for `session` into a standard 112-byte Schnorr signature.
+    /// Aggregate `count` partial signatures for `session` into a 112-byte Schnorr signature.
     pub fn schnorr448_musig2_partial_sig_agg(
         out_sig: *mut schnorr448_sig_t,
         psigs: *const schnorr448_musig2_psig_t,

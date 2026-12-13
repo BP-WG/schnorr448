@@ -11,18 +11,17 @@
 //! - Auxiliary randomness mask (56 bytes):
 //!   `mask = expandTagged56("decaf448/schnorr/aux", effective_aux)`
 //!   where `effective_aux = aux_rand orelse [32]u8{0...}`, then `masked_x = sk XOR mask`.
-//! - Uniform 446-bit nonce scalar `k` (112-byte counter-mode SHA-256 reduced mod `l`,
-//!   statistical bias `< 2^-448`):
+//! - Nonce scalar `k` (112-byte counter-mode SHA-256 reduced mod `l`):
 //!   `k = expandTaggedToScalar("decaf448/schnorr/nonce", masked_x || pk || digest)`.
 //! - Challenge scalar `e` (112-byte counter-mode SHA-256 reduced mod `l`):
 //!   `e = expandTaggedToScalar("decaf448/schnorr/challenge", R || pk || digest)`.
 //!
 //! Security & implementation invariants:
-//! - **Hedging & determinism**: `aux_rand` masking follows an identical branchless
-//!   path whether `aux_rand` is `null` or non-null (`null` is byte-for-byte
-//!   identical to 32 zero bytes). Supplying fresh `aux_rand` hedges against fault
-//!   and power side-channel attacks while remaining safe if `aux_rand` is weak,
-//!   fixed, or omitted on embedded targets.
+//! - **Hedging and determinism** use one masking transcript. Omission of
+//!   `aux_rand` produces the same signature as passing 32 zero bytes.
+//!   Option presence is public. The equality of the two outputs says
+//!   nothing about their execution times. Prefer fresh auxiliary randomness
+//!   when available.
 //! - **Non-malleability**: `verify` enforces canonical non-identity `pk`, canonical
 //!   `R`, and canonical `s < l`, and binds `pk` into both nonce and challenge
 //!   transcripts. Decaf448's prime-order group eliminates cofactor ambiguity.
@@ -59,10 +58,10 @@ pub const AuxRand = [32]u8;
 /// Produces a 112-byte hedged deterministic Schnorr signature `(R || s)` over a
 /// 32-byte `digest` under canonical non-zero secret key `sk`.
 ///
-/// Passing `aux_rand = null` executes the exact same branchless masking path as
-/// 32 zero bytes, yielding strictly deterministic signatures. Passing distinct
-/// non-null `aux_rand` values produces distinct valid signatures without relying
-/// on the quality of `aux_rand` for nonce secrecy.
+/// Passing `aux_rand = null` uses 32 zero bytes, yielding a deterministic
+/// signature. Fresh auxiliary randomness is an additional input to the
+/// nonce derivation. The signing key, public key and digest are bound to
+/// that derivation regardless of whether auxiliary data is supplied.
 ///
 /// Returns `error.InvalidSecretKey` if `sk == 0` or `sk >= l`, or
 /// `error.DerivationFailed` if the derived nonce scalar `k` is zero.

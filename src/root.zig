@@ -1,5 +1,5 @@
 //! Native Zig implementation of **hedged deterministic SHA-256 Schnorr
-//! signatures**, **HMAC-SHA256 BIP-32 hierarchical key derivation**, and
+//! signatures**, **BIP-32-like HMAC-SHA256 hierarchical key derivation**, and
 //! **MuSig2*** ($n$-of-$n$ two-round Schnorr multi-signatures modeled on
 //! BIP-0327) over the RFC 9496 **Decaf448** prime-order elliptic curve group
 //! (`decaf448.zig`).
@@ -21,7 +21,7 @@ const bip32 = @import("bip32.zig");
 
 /// Underlying RFC 9496 Decaf448 core math module (`decaf448.zig`).
 pub const decaf448 = @import("decaf448");
-/// Pure-Zig BIP-0327 MuSig2* multi-signature submodule over Decaf448.
+/// Pure-Zig adaptation of the BIP-0327 MuSig2* algorithms to Decaf448.
 pub const musig2 = @import("musig2.zig");
 
 /// Canonical 56-byte little-endian private key encoding a scalar in `[1, l - 1]`.
@@ -108,7 +108,7 @@ pub const sessionInit = musig2.sessionInit;
 pub const partialSign = musig2.partialSign;
 /// Verifies an individual signer's partial signature for identifiable aborts.
 pub const partialVerify = musig2.partialVerify;
-/// Aggregates partial signatures into a standard 112-byte Decaf448 Schnorr signature.
+/// Aggregates partial signatures into this library's 112-byte Decaf448 Schnorr format.
 pub const partialSigAgg = musig2.partialSigAgg;
 /// Performs stateless last-signer MuSig2* signing without persistent `SecNonce` state.
 pub const deterministicSign = musig2.deterministicSign;

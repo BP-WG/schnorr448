@@ -230,9 +230,9 @@ fn main() {
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
     let zig_bin = env::var("ZIG").unwrap_or_else(|_| "zig".to_string());
 
-    // Always compile cryptographic Zig primitives in a release mode (`ReleaseFast`
-    // or `ReleaseSmall`) to preserve constant-time codegen and avoid Zig Debug
-    // panic/stack-trace runtime dependencies on freestanding targets.
+    // Default to a release mode to avoid Zig Debug panic/stack-trace runtime
+    // dependencies on freestanding targets. Optimization alone gives no
+    // constant-time guarantee.
     let opt_level = env::var("OPT_LEVEL").unwrap_or_default();
     let zig_optimize = env::var("SCHNORR448_ZIG_OPTIMIZE").unwrap_or_else(|_| {
         if opt_level == "s" || opt_level == "z" {

@@ -66,7 +66,7 @@ impl Tweak {
         Self::from_bytes(buf)
     }
 
-    /// Derives a uniform canonical tweak by reducing 112 bytes modulo `l` (RFC 9496 §5.4).
+    /// Derives a canonical tweak by reducing 112 little-endian bytes modulo `l`.
     #[must_use]
     pub fn from_wide_bytes(wide: WideScalar) -> Self {
         let scalar = Scalar::from_wide_bytes(wide);

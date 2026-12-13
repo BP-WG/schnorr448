@@ -1,9 +1,13 @@
 //! **MuSig2*** ($n$-of-$n$ two-round Schnorr multi-signatures modeled on BIP-0327)
 //! over the RFC 9496 **Decaf448** prime-order elliptic curve group.
 //!
-//! Aggregated MuSig2* signatures are standard 112-byte `(R || s)` Decaf448
-//! [`Signature`]s indistinguishable from single-signer signatures and natively
-//! verifiable with [`crate::verify`] / [`PublicKey::verify`].
+//! Aggregated MuSig2* signatures use the same 112-byte [`Signature`] format as
+//! single-signer signatures. Verify the result with [`crate::verify`] or
+//! [`PublicKey::verify`].
+//!
+//! Build [`KeyAggContext`] locally from the agreed ordered signer list and
+//! tweaks. Callers check membership and match each signer to its nonce and
+//! partial signature.
 //!
 //! # Nonce Safety
 //!
@@ -52,6 +56,22 @@ pub type SessionRand = [u8; SESSION_RAND_LEN];
 /// This type intentionally does **not** implement [`Copy`] or [`Clone`]: it is
 /// consumed by value in [`Session::partial_sign`] and unconditionally wiped via
 /// `decaf448_zeroize` on use and on [`Drop`]. [`fmt::Debug`] redacts all bytes.
+///
+/// A signing attempt consumes the nonce even when the call returns an error.
+///
+/// ```compile_fail,E0382
+/// use schnorr448::{SecNonce, SecretKey, Session};
+///
+/// fn use_once(session: &Session, nonce: SecNonce, key: &SecretKey) {
+///     let _ = session.partial_sign(nonce, key);
+///     let _ = session.partial_sign(nonce, key); // nonce has moved
+/// }
+/// ```
+///
+/// ```compile_fail,E0277
+/// fn require_clone<T: Clone>() {}
+/// require_clone::<schnorr448::SecNonce>();
+/// ```
 #[repr(transparent)]
 pub struct SecNonce(pub(crate) ffi::schnorr448_musig2_secnonce_t);
 
@@ -515,7 +535,9 @@ impl KeyAggContext {
 
     /// Validates and deserializes a [`KeyAggContext`] from its 200-byte C ABI representation.
     ///
-    /// Rejects non-canonical or invalid fields with [`Error::InvalidContext`].
+    /// Rejects non-canonical encodings with [`Error::InvalidContext`]. This
+    /// checks field formats only. Recompute the context from the agreed keys
+    /// and tweaks before relying on data received from another party.
     pub fn from_bytes(bytes: [u8; KEYAGG_CTX_LEN]) -> Result<Self> {
         let mut agg_pubkey = ffi::decaf448_pubkey_t {
             bytes: [0u8; PUBLIC_KEY_LEN],
@@ -657,8 +679,8 @@ impl Session {
         Ok(())
     }
 
-    /// Aggregates `psigs` for this session into a standard 112-byte `(R || s)` Decaf448
-    /// Schnorr [`Signature`] natively verifiable by [`crate::verify`].
+    /// Aggregates `psigs` for this session into a Decaf448 Schnorr [`Signature`].
+    /// Check the result with [`crate::verify`].
     ///
     /// Returns [`Error::InvalidSignerCount`] if `psigs` is empty or exceeds `u32::MAX`.
     pub fn aggregate_partial_sigs(&self, psigs: &[PartialSignature]) -> Result<Signature> {
@@ -937,9 +959,9 @@ pub fn nonce_agg(pubnonces: &[PubNonce]) -> Result<AggNonce> {
 /// Stateless last-signer MuSig2* signing (BIP-0327 `DeterministicSign`) requiring no
 /// persistent [`SecNonce`] state or RNG.
 ///
-/// Passing `aux_rand = None` follows the identical branchless masking path as
-/// `Some(&[0u8; 32])`, yielding strictly deterministic outputs. Accepts identity
-/// components in `agg_other_nonce` per BIP-0327 `cpoint_ext`.
+/// Passing `aux_rand = None` yields the same public nonce and partial signature
+/// as `Some(&[0u8; 32])`. This profile accepts identity components in
+/// `agg_other_nonce`.
 pub fn deterministic_sign(
     sk: &SecretKey,
     agg_other_nonce: &AggNonce,

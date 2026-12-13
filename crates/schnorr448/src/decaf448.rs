@@ -16,13 +16,13 @@ use crate::{
 /// Canonical encoded Decaf448 scalar length in bytes (`56`).
 pub const SCALAR_LEN: usize = ffi::DECAF448_SCALAR_LEN;
 
-/// Wide unreduced scalar length in bytes (`112`, RFC 9496 §5.4).
+/// Wide scalar input length in this library (`112` bytes).
 pub const WIDE_SCALAR_LEN: usize = ffi::DECAF448_WIDE_SCALAR_LEN;
 
 /// Canonical encoded RFC 9496 Decaf448 group element length in bytes (`56`).
 pub const ELEMENT_LEN: usize = ffi::DECAF448_ELEMENT_LEN;
 
-/// Unreduced 112-byte little-endian wide scalar input for uniform reduction modulo `l`.
+/// Unreduced 112-byte little-endian scalar input for reduction modulo `l`.
 pub type WideScalar = [u8; WIDE_SCALAR_LEN];
 
 /// Canonical scalar in `Z_l` (`[0, l - 1]`), where
@@ -77,8 +77,8 @@ impl Scalar {
         Self::from_bytes(buf)
     }
 
-    /// Reduces a 112-byte little-endian integer modulo `l` in constant time
-    /// (RFC 9496 Section 5.4 wide scalar reduction).
+    /// Reduces a 112-byte little-endian integer modulo `l`. For the 64-byte
+    /// input described in RFC 9496 §5.4, append 48 zero bytes.
     #[must_use]
     pub fn from_wide_bytes(mut wide: WideScalar) -> Self {
         let mut raw_wide = ffi::decaf448_wide_scalar_t { bytes: wide };

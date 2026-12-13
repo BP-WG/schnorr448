@@ -328,10 +328,46 @@ pub fn build(b: *std.Build) void {
     });
     const run_dual_lib_tests = b.addRunArtifact(dual_lib_tests);
 
-    const test_step = b.step("test", "Run Zig, C ABI, and dual-library unit tests");
+    // The dependency's own test step includes its internal arithmetic, RFC
+    // vectors and C ABI. Importing its module alone does not run those tests.
+    const decaf_tests = decaf448_dep.builder.top_level_steps.get("test").?;
+    const conformance_mod = b.createModule(.{
+        .root_source_file = b.path("tests/conformance.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "schnorr448", .module = mod },
+            .{ .name = "c_header", .module = c_header_mod },
+        },
+    });
+    conformance_mod.linkLibrary(decaf448_lib);
+    conformance_mod.linkLibrary(lib);
+    const conformance_tests = b.addTest(.{ .root_module = conformance_mod });
+    const run_conformance = b.addRunArtifact(conformance_tests);
+
+    // The field is private to decaf448. Import it only into an isolated
+    // test binary, without exposing coordinates in either library's API.
+    const field_mod = b.createModule(.{
+        .root_source_file = decaf448_dep.path("src/field.zig"),
+    });
+    const field_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tests/field.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "field", .module = field_mod }},
+        }),
+    });
+    const conformance_step = b.step("test-conformance", "Run the independent protocol vectors and decaf448 tests");
+    conformance_step.dependOn(&run_conformance.step);
+    conformance_step.dependOn(&b.addRunArtifact(field_tests).step);
+    conformance_step.dependOn(&decaf_tests.step);
+
+    const test_step = b.step("test", "Run the protocol, C ABI, conformance and decaf448 suites");
     test_step.dependOn(&run_mod_tests.step);
     test_step.dependOn(&run_c_api_tests.step);
     test_step.dependOn(&run_dual_lib_tests.step);
+    test_step.dependOn(conformance_step);
 
     // Freestanding 32-bit embedded cross-compilation verification (ARM Cortex-M4).
     const embedded_target = b.resolveTargetQuery(.{

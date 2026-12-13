@@ -3,25 +3,27 @@
 *__NB: The library has not undergone a full audit yet; use it at your own risks.
 It is strictly advised against using the library in any production system.__*
 
-A minimal, human-auditable, native Zig implementation of **hedged deterministic SHA-256 Schnorr signatures**, **HMAC-SHA256 BIP-32-like hierarchical key derivation**, and **MuSig2*** ([BIP-0327](https://github.com/bitcoin/bips/blob/master/bip-0327.mediawiki) $n$-of-$n$ two-round Schnorr multi-signatures) over the **Decaf448** prime-order elliptic curve group ([RFC 9496](https://www.rfc-editor.org/rfc/rfc9496)), built strictly on top of [`decaf448.zig`](https://github.com/cyphernet-labs/decaf448.zig). Exports a pure Zig module (`schnorr448`), a freestanding static C library (`libschnorr448.a` + `include/schnorr448.h`), and zero-dependency `#[no_std]` Rust crates (`schnorr448-ffi` + `schnorr448`).
+A minimal, human-auditable, native Zig implementation of **hedged deterministic SHA-256 Schnorr signatures**, **HMAC-SHA256 BIP-32-like hierarchical key derivation**, and **MuSig2*** (adapted from [BIP-0327](https://github.com/bitcoin/bips/blob/master/bip-0327.mediawiki)) over the **Decaf448** prime-order elliptic curve group ([RFC 9496](https://www.rfc-editor.org/rfc/rfc9496)), built strictly on top of [`decaf448.zig`](https://github.com/cyphernet-labs/decaf448.zig). Exports a pure Zig module (`schnorr448`), a freestanding static C library (`libschnorr448.a` + `include/schnorr448.h`), and zero-dependency `#[no_std]` Rust crates (`schnorr448-ffi` + `schnorr448`).
+
+This library uses its own Decaf448 signature, key derivation and multisignature formats. Bitcoin implementations of BIPs 340, 32 and 327 use different keys and transcripts. See the [standards review and test results](docs/audit-astra6.3max-361113.md) for the differences and the limits of the checks.
 
 Designed for security-critical systems, hardware wallets, and bare-metal embedded targets:
 
 - **Small & auditable**: 1,621 non-comment lines of production Zig across 6 focused files (plus 183 non-comment lines in `include/schnorr448.h`) — readable end-to-end by a single human reviewer, with all field, scalar, curve, group encoding, key validation, and homomorphic tweak math delegated to `decaf448.zig`.
 - **Zero `libc`, zero allocator**: Pure freestanding Zig (`Zig 0.17.1`), fixed-size stack structs, no OS syscalls, no heap allocation, no OS RNG, and a single pinned git-submodule dependency (`deps/decaf448.zig`).
-- **Unbiased 446-bit scalar expansion**: Every Schnorr nonce $k$, Schnorr challenge $e$, BIP-32 master key, BIP-32 child tweak, and MuSig2* scalar ($a_i, b, k_1, k_2, e$) is expanded via 4 counter-mode SHA-256 or HMAC-SHA256 blocks (128 bytes truncated to 112 bytes) and reduced modulo $\ell$ via `decaf448.Scalar.fromBytesWide` (RFC 9496 §5.4, statistical bias $< 2^{-448}$), eliminating biased-nonce lattice key-recovery attacks.
-- **Native MuSig2* compatibility**: Aggregated MuSig2* signatures are standard 112-byte `(R || s)` Decaf448 Schnorr signatures indistinguishable from single-signer signatures and natively verified by `schnorr448_verify` / `schnorr448::verify`. Supports plain additive key tweaking (including BIP-32 non-hardened child derivation over aggregate keys via `deriveChildPublicWithTweak`), identifiable aborts (`partialVerify`), counter-mode nonces (`counterNonceGen`), and stateless last-signer signing (`deterministicSign`).
-- **Explicit secret zeroization & composable C ABI**: Implements RFC 2104 HMAC-SHA256 directly over `Sha256` so every hash state, key block, `i_key_pad`, `o_key_pad`, `PRK`, nonce, `SecNonce`, masked key, tweak, and staged C buffer is wiped via `defer std.crypto.secureZero` / `Scalar.zeroize`; `libschnorr448.a` exports exactly 18 `schnorr448_*` protocol symbols and links cleanly alongside `libdecaf448.a`.
+- **Wide scalar expansion** takes the first 112 bytes of four domain-separated SHA-256 or HMAC-SHA256 blocks and reduces the little-endian integer modulo $\ell$. This profile uses a wider input than the 64-byte example in RFC 9496 §5.4.
+- **MuSig2 aggregation** produces the same 112-byte `(R || s)` format as single-signer signatures. Verify the result with `schnorr448_verify` or `schnorr448::verify`. The library supports plain additive tweaks, watch-only child derivation, partial verification, counter-mode nonces and a stateless last signer.
+- **Secret handling** uses explicit zeroization for sensitive buffers, including the single-use MuSig2 secret nonce. See [caller responsibilities](#5-secret-memory-wiping-protocol-pitfalls-threat-model--known-limitations) for the limits of this protection.
 
 ### Scope
 
 | In Scope | Out of Scope |
 | --- | --- |
 | Domain-separated BIP-340-style tagged SHA-256 & zeroizing HMAC-SHA256 | Re-implementing Goldilocks $\mathbb{F}_p$, $\mathbb{Z}_\ell$, Edwards448, or Decaf448 math (delegated to `decaf448.zig`) |
-| 112-byte counter-mode uniform scalar expansion mod $\ell$ | EdDSA / Ed448 (RFC 8032) signing or 57-byte Edwards448 point encodings |
+| 112-byte counter-mode scalar expansion mod $\ell$ | EdDSA / Ed448 (RFC 8032) signing or 57-byte Edwards448 point encodings |
 | Hedged deterministic Schnorr sign & strict non-malleable verify (32-byte digests) | Arbitrary-length streaming message signing (callers pre-hash to 32 bytes) |
 | HMAC-SHA256 BIP-32-like `xprv`/`xpub` derivation + non-hardened child tweak export | X448 Diffie-Hellman, ECIES, or encryption schemes |
-| MuSig2* (BIP-0327) $n$-of-$n$ multi-signatures, tweaking, blame, counter & stateless modes | Threshold ($t$-of-$n$) signatures (FROST), interactive DKG, or batch verification |
+| MuSig2* adapted from BIP-0327, $n$-of-$n$ multi-signatures, tweaking, blame, counter & stateless modes | Threshold ($t$-of-$n$) signatures (FROST), interactive DKG, or batch verification |
 | Freestanding typed C99/C11/C++ static library & `#[no_std]` Rust crates | BIP-39 mnemonics, Base58/Bech32 serialization, OS RNG, or heap allocation |
 
 ---
@@ -33,8 +35,8 @@ All protocol hashes use 12 pairwise-distinct domain-separation tags centralized 
 | Constant | Tag String | Primitive | Counter / Width | Purpose |
 | --- | --- | --- | --- | --- |
 | `schnorr_aux` | `"decaf448/schnorr/aux"` | Tagged SHA-256 | `0..1` (56 B) | Single-signer auxiliary randomness mask XORed with `sk` |
-| `schnorr_nonce` | `"decaf448/schnorr/nonce"` | Tagged SHA-256 | `0..3` (112 B → mod $\ell$) | Uniform 446-bit single-signer Schnorr nonce $k$ |
-| `schnorr_challenge` | `"decaf448/schnorr/challenge"` | Tagged SHA-256 | `0..3` (112 B → mod $\ell$) | Uniform 446-bit Schnorr & MuSig2* challenge $e$ |
+| `schnorr_nonce` | `"decaf448/schnorr/nonce"` | Tagged SHA-256 | `0..3` (112 B → mod $\ell$) | Single-signer Schnorr nonce $k$ |
+| `schnorr_challenge` | `"decaf448/schnorr/challenge"` | Tagged SHA-256 | `0..3` (112 B → mod $\ell$) | Schnorr & MuSig2* challenge $e$ |
 | `bip32_master` | `"decaf448/bip32/master"` | HMAC-SHA256 key | — | Master `PRK` extraction from seed ($\ge 16$ B) |
 | `bip32_tweak` | `"decaf448/bip32/tweak"` | HMAC-SHA256 | `1..4` (112 B → mod $\ell$) | Master secret key and child additive tweak |
 | `bip32_chain` | `"decaf448/bip32/chain"` | HMAC-SHA256 | `0x01` (32 B) | Master and child 32-byte chain code |
@@ -48,7 +50,7 @@ All protocol hashes use 12 pairwise-distinct domain-separation tags centralized 
 ### Core Primitives & Single-Signer Protocols
 
 - **Tagged SHA-256 (`taggedSha256`)**: $\text{SHA-256}(\text{SHA-256}(\text{tag}) \parallel \text{SHA-256}(\text{tag}) \parallel \text{chunks}\dots)$, with the 64-byte prefix precomputed at `comptime`.
-- **Uniform scalar expansion**:
+- **Wide scalar expansion**
   - `expandTaggedToScalar(tag, chunks)`: concatenates `taggedSha256(tag, chunks || counter)` for `counter = 0..3`, truncates to the first 112 bytes, and reduces via `decaf448.Scalar.fromBytesWide` (little-endian mod $\ell$).
   - `expandHmacToScalar(prk, domain)`: concatenates `HMAC-SHA256(prk, domain || counter)` for `counter = 1..4`, truncates to the first 112 bytes, and reduces via `decaf448.Scalar.fromBytesWide`.
 - **Schnorr signatures (`112` bytes: `R || s`) over 32-byte `digest`**:
@@ -59,9 +61,11 @@ All protocol hashes use 12 pairwise-distinct domain-separation tags centralized 
   - `deriveChildSecret(parent, index)`: hardened (`index >= 0x8000_0000`) hashes `0x00 || parent.seckey || be32(index)`; non-hardened (`index < 0x8000_0000`) hashes `0x01 || derivePublicKey(parent.seckey) || be32(index)` under `HMAC-SHA256(parent.chain_code, ...)`, expands `tweak` and `child_cc`, and adds `tweak` via `decaf448.tweakAddSecret` (mapping zero cancellation to `DerivationFailed`).
   - `deriveChildPublic` / `deriveChildPublicWithTweak(parent, index)`: rejects hardened indices (`HardenedPublicDerivation`), validates canonical non-identity `parent.pubkey`, evaluates the identical non-hardened `PRK`/`tweak`/`child_cc`, adds `tweak * G` via `decaf448.tweakAddPublic`, and (`WithTweak`) returns `{ xpub, tweak }` so callers can feed `tweak` directly into MuSig2* `applyTweak`.
 
-### MuSig2* (BIP-0327) Protocol over Decaf448
+### MuSig2* over Decaf448
 
-Because RFC 9496 Decaf448 is a prime-order group with a single canonical 56-byte encoding per element and no x-only $y$-parity ambiguity, BIP-0327's parity-negation state (`g`, `gacc`, `is_xonly_t`) simplifies away cleanly while preserving full MuSig2* security:
+The protocol adapts [BIP 327](https://github.com/bitcoin/bips/blob/master/bip-0327.mediawiki) to full, canonical Decaf448 encodings. Only plain additive tweaks are supported. The x-only parity state in BIP 327 has no role here.
+
+Each signer should build its own context from the agreed ordered keys and tweaks, check its membership, and match every nonce and partial to its signer. Treat `KeyAggContext` and `Session` as local caches. Their field encodings alone cannot authenticate a participant list or a session.
 
 - **Key Sorting (`sortPubkeys`) & Aggregation (`keyAgg`)**:
   - `sortPubkeys` sorts $1 \le u < 2^{32}$ public keys in-place in ascending unsigned lexicographical byte order with zero allocation.
@@ -77,8 +81,8 @@ Because RFC 9496 Decaf448 is a prime-order group with a single canonical 56-byte
 - **Partial Signing, Verification, Aggregation & Stateless Last Signer**:
   - `partialSign` copies `*SecNonce` to a `defer`-wiped stack local and **immediately wipes the caller's `*SecNonce`** before any fallible check (in C, even if another required pointer is `NULL`). Checks `derivePublicKey(sk) == secnonce.pk` in constant time, computes $s_i = (k_1 + b \cdot k_2 + e \cdot a_i \cdot x_i) \bmod \ell$, and performs BIP-0327 footnote-13 fault-detection self-verification $s_i \cdot G = (k_1 \cdot G) + b \cdot (k_2 \cdot G) + (e \cdot a_i) \cdot P_i$ before returning.
   - `partialVerify` verifies $s_i \cdot G = (R_{i,1} + b \cdot R_{i,2}) + (e \cdot a_i) \cdot P_i$ for identifiable aborts.
-  - `partialSigAgg` sums $s = (\sum s_i + e \cdot \text{tacc}) \bmod \ell$ and outputs standard 112-byte `(R || s)` verifiable directly by `schnorr448_verify`.
-  - `deterministicSign` masks `sk` branchlessly via `expandTagged56(musig_aux, aux_rand orelse zero32)`, expands $k_1, k_2$ under `musig_det_nonce` over `masked_sk || aggothernonce || Q || digest || idx` (accepting identity components in `aggothernonce` via `cpoint_ext`), forms `pubnonce` and `aggnonce`, initializes `Session`, and delegates to `partialSign`.
+  - `partialSigAgg` sums $s = (\sum s_i + e \cdot \text{tacc}) \bmod \ell$ and outputs the library's 112-byte `(R || s)` verifiable directly by `schnorr448_verify`.
+  - `deterministicSign` masks `sk` via `expandTagged56(musig_aux, aux_rand orelse zero32)`, expands $k_1, k_2$ under `musig_det_nonce` over `masked_sk || aggothernonce || Q || digest || idx` (accepting identity components in `aggothernonce` via `cpoint_ext`), forms `pubnonce` and `aggnonce`, initializes `Session`, and delegates to `partialSign`.
 
 ---
 
@@ -97,13 +101,13 @@ deps/decaf448.zig/include/decaf448.h ──────────────�
 | File | Prod Lines | Prod SLOC* | Purpose |
 | --- | ---: | ---: | --- |
 | `src/hash.zig` | 154 | 110 | 12 domain tags, comptime-prehashed tagged SHA-256, 112-byte expansion, zeroizing RFC 2104 HMAC-SHA256 |
-| `src/schnorr.zig` | 129 | 53 | Hedged deterministic 112-byte `(R \|\| s)` `sign` and strict non-malleable `verify` |
+| `src/schnorr.zig` | 128 | 53 | Hedged deterministic 112-byte `(R \|\| s)` `sign` and strict non-malleable `verify` |
 | `src/bip32.zig` | 212 | 105 | `masterFromSeed`, `toExtendedPublic`, `deriveChildSecret`, `deriveChildPublic`, `deriveChildPublicWithTweak` |
-| `src/musig2.zig` | 1,089 | 732 | Cached-context BIP-0327 MuSig2* multi-signatures, tweaking, blame, counter & stateless modes |
+| `src/musig2.zig` | 1,091 | 732 | Cached-context MuSig2* multi-signatures, tweaking, blame, counter & stateless modes |
 | `src/root.zig` | 114 | 45 | Pure-Zig public module re-exports (zero C `export fn` symbols) |
 | `src/c_api.zig` | 823 | 576 | 18 `callconv(.c)` `schnorr448_*` exports, ABI layout assertions, null & aliasing guards, secret wiping |
-| `include/schnorr448.h` | 654 | 183 | Freestanding C99/C11/C++ header (`<stddef.h>`, `<stdint.h>`, `"decaf448.h"` only) |
-| **Total (`src/*.zig`)** | **2,521** | **1,621** | *(Plus 4,328 lines of inline unit, RFC 4231, MuSig2*, C ABI parity, and taint tests)* |
+| `include/schnorr448.h` | 649 | 183 | Freestanding C99/C11/C++ header (`<stddef.h>`, `<stdint.h>`, `"decaf448.h"` only) |
+| **Total (`src/*.zig`)** | **2,522** | **1,621** | *(Plus inline unit, RFC 4231, MuSig2*, C ABI parity, and taint tests)* |
 
 *\*Non-comment, non-blank production source lines (excluding inline `test` sections).*
 
@@ -123,11 +127,18 @@ zig build -Doptimize=ReleaseFast
 #   zig-out/lib/libschnorr448.a
 #   zig-out/include/schnorr448.h
 
-# Run all 98 tests across 3 test suites (Zig unit/integration, C ABI & header parity,
-# and dual-library static linking of libdecaf448.a + libschnorr448.a)
+# Run the native Zig, C ABI, dual-library and conformance suites,
+# including the pinned decaf448 dependency's Zig and C ABI tests.
 zig build test --summary all
 zig build test -Doptimize=ReleaseSafe --summary all
 zig build test -Doptimize=ReleaseFast --summary all
+zig build test -Doptimize=ReleaseSmall --summary all
+
+# Run just the independent vectors, field checks and dependency suites.
+zig build test-conformance --summary all
+
+# Optionally reproduce the checked-in profile fixtures with Python 3.8+.
+python3 tests/reference.py
 
 # Verify freestanding 32-bit MCU cross-compilation (ARM Cortex-M4, zero libc)
 zig build check-embedded -Doptimize=ReleaseFast
@@ -414,8 +425,8 @@ Check these five high-risk areas line-by-line:
 2. **BIP-340-style tagged SHA-256 (`tagHash`, `taggedInit`, `taggedSha256`)**:
    - Confirm `taggedInit` hashes `SHA256(tag) || SHA256(tag)` (exact 64-byte SHA-256 block) at `comptime` and matches a runtime evaluation.
    - Confirm `taggedSha256` wipes its `Sha256` state via `defer std.crypto.secureZero(u8, std.mem.asBytes(&h))`.
-3. **Uniform 446-bit scalar expansion (`expandTaggedBlocks`, `expandTaggedToScalar`, `expandTagged56`)**:
-   - Confirm `expandTaggedToScalar` evaluates **4** counter blocks (`counter = 0, 1, 2, 3`, 128 bytes total), takes the first **112 bytes** (896 bits), and reduces via `decaf448.Scalar.fromBytesWide` (matching RFC 9496 §5.4). Total variation distance from uniform on $\mathbb{Z}_\ell$ is $\le \frac{\ell}{4 \cdot 2^{896}} < 2^{-452} \ll 2^{-128}$, completely eliminating biased-nonce lattice key recovery.
+3. **Wide scalar expansion** uses `expandTaggedBlocks`, `expandTaggedToScalar` and `expandTagged56`.
+   - Confirm `expandTaggedToScalar` takes the first 112 bytes of the four tagged blocks with counters `0..3`. For uniformly random input to the reduction, the statistical distance from uniform is at most $\ell / (4 \cdot 2^{896}) < 2^{-452}$. This bounds only the reduction step. Expansion preserves the entropy limits of its inputs.
    - Confirm `expandTagged56` evaluates **2** counter blocks (`0, 1`, 64 bytes) and slices `buf[0..56]`.
    - Confirm `base`, every per-iteration `h`, and `buf` all have immediate `defer std.crypto.secureZero(...)`.
 4. **RFC 2104 HMAC-SHA256 (`hmacSha256`)**:
@@ -428,7 +439,7 @@ Check these five high-risk areas line-by-line:
 Check these six cryptographic invariants line-by-line:
 
 1. **Key parsing & mandatory public-key binding (`sign`)**: Confirm canonical $x \in [1, \ell - 1]$ (`InvalidSecretKey`) and that `pk = (x * G).encode()` is always derived internally and hashed into both nonce and challenge.
-2. **Branchless `aux_rand` hedging (`sign`)**: Confirm `effective_aux = aux_rand orelse @splat(0)` flows through the exact same `expandTagged56(tags.schnorr_aux, ...)` and 56-byte XOR loop whether `aux_rand` is `null` or non-null.
+2. Confirm that `sign` substitutes 32 zero bytes when `aux_rand` is omitted and that both inputs give the same signature.
 3. **Nonce derivation & zero rejection**: Confirm fixed-length `masked_x (56) || pk (56) || digest (32)` and `if (k.isZero()) return error.DerivationFailed`.
 4. **Challenge & signature equation consistency**: Confirm `e` hashes `R || pk || digest` in identical order in both `sign` and `verify`, with $s = (k + e \cdot x) \bmod \ell$ matching $s \cdot G = R + e \cdot P$.
 5. **Strict non-malleable verification (`verify`)**: Confirm canonical non-identity `pk`, canonical `R`, canonical $s < \ell$, and RFC 9496 group equality `lhs.eql(rhs)`.
@@ -466,11 +477,11 @@ Check these eight high-risk MuSig2* invariants line-by-line:
    - Confirm `partialSign` copies `secnonce.*` to a `defer`-wiped local and **immediately calls `secnonce.zeroize()`** before any fallible check so reuse fails immediately with `InvalidNonce` on both success and error paths.
    - Confirm `std.crypto.timing_safe.eql([56]u8, derived_pk, sn.pk)` enforces `sk`/`secnonce.pk` binding in constant time (defending against tweaked-individual-key attacks).
 6. **BIP-0327 footnote-13 fault-detection self-verification (`partialSign`)**:
-   - Confirm `partialSign` verifies $s_i \cdot G = (k_1 \cdot G) + b \cdot (k_2 \cdot G) + (e \cdot a_i) \cdot P_i$ before returning `s_i`, preventing fault-induced secret key leakage.
-7. **Standard Schnorr compatibility (`sessionInit`, `partialSigAgg`)**:
+   - Confirm `partialSign` verifies $s_i \cdot G = (k_1 \cdot G) + b \cdot (k_2 \cdot G) + (e \cdot a_i) \cdot P_i$ before returning `s_i`.
+7. Check compatibility with this library’s Schnorr verifier.
    - Confirm `sessionInit` reuses `tags.schnorr_challenge` over exact `R || agg_pubkey || digest` and `partialSigAgg` outputs `final_nonce || (sum(s_i) + e * tacc) mod l`.
-8. **Branchless `deterministicSign` hedging & complete zeroization**:
-   - Confirm `aux_rand orelse @splat(0)` follows an identical branchless `musig_aux` masking path, and verify every secret scalar, nonce, masked key, and hash state is wiped via `defer`.
+8. Check `deterministicSign` hedging and zeroization.
+   - Confirm that a missing `aux_rand` and 32 zero bytes give identical public nonces and partial signatures, and verify cleanup of sensitive local buffers.
 
 #### Phase 5 — Pure-Zig Module Boundary: `src/root.zig` (45 SLOC)
 
@@ -739,7 +750,7 @@ EOF
 #### B. Differential Fuzzing & Strict Header Compliance
 
 1. **Differential fuzzing**: Extend the oracle above to fuzz hundreds of random seeds (lengths 16..128), hardened and non-hardened derivation paths (including boundary indices `0`, `0x7FFF_FFFF`, `0x8000_0000`, `0xFFFF_FFFF`), duplicate public keys, arbitrary tweak chains, cancelling nonces, null and random `aux_rand`, and adversarial malformed signatures.
-2. **Verify published standard test vectors**: Confirm the RFC 4231 HMAC-SHA256 test cases (TC 1, TC 2, TC 6 with 131-byte key) and BIP-340 `"BIP0340/challenge"` tag digest in `src/hash.zig` against the published RFC 4231 and BIP-340 specifications.
+2. Compare all seven HMAC-SHA256 cases in `src/hash.zig` with RFC 4231, including the 128-bit prefix in case 5. The BIP 340 vector 0 check covers only tagged hashing.
 3. **Strict freestanding C99/C11/C++11 header check**:
    ```sh
    zig cc  -std=c99   -ffreestanding -Iinclude -Ideps/decaf448.zig/include -Wall -Wextra -Wpedantic -Werror -c -x c   include/schnorr448.h -o /tmp/schnorr448_hdr.o
@@ -788,6 +799,8 @@ Inspect `schnorr448_sign`, `schnorr448_bip32_master_from_seed`, `schnorr448_bip3
 
 #### C. Dynamic Constant-Time Taint & Timing Tests
 
+An ordinary `zig build test` run checks functional results. The `classify` and `declassify` annotations require active instrumentation to provide any information about secret-dependent execution. Test success alone cannot establish constant-time behavior.
+
 - **Valgrind / `ctgrind` taint check**: `src/schnorr.zig`, `src/bip32.zig`, `src/musig2.zig`, `src/root.zig`, and `src/c_api.zig` include dedicated tests wrapping secret inputs (`sk`, `aux_rand`, `seed`, `parent.seckey`, `parent.chain_code`, `session_rand`, `secnonce`) with `std.crypto.timing_safe.classify` and `declassify` (which emit Valgrind memcheck client requests). On a Valgrind-supported Linux host (`x86_64-linux-gnu` / `aarch64-linux-gnu`), build the release test binary with `-fvalgrind` and run under Valgrind to confirm zero `"Conditional jump or move depends on uninitialised value(s)"` diagnostics on secret paths:
   ```sh
   zig test -fvalgrind -OReleaseFast --test-no-exec -femit-bin=/tmp/schnorr448-test \
@@ -796,7 +809,7 @@ Inspect `schnorr448_sign`, `schnorr448_bip32_master_from_seed`, `schnorr448_bip3
   rm -f /tmp/schnorr448-test
   ```
 - **Statistical timing test (`dudect`)**: On real target hardware, run a Welch's *t*-test harness comparing:
-  1. `schnorr448_sign` & `schnorr448_musig2_deterministic_sign`: fixed vs. random `sk`, boundary keys (`1`, `l - 1`), and `aux_rand == NULL` vs. random `aux_rand` (confirming identical branchless hedging timing).
+  1. Treat the presence of optional auxiliary data in `schnorr448_sign` and `schnorr448_musig2_deterministic_sign` as public. Equality of results for omitted and zero auxiliary data implies no timing guarantee.
   2. `schnorr448_musig2_partial_sign` & `schnorr448_bip32_derive_xprv`: fixed vs. random secrets (`sk`, `secnonce`, `parent.seckey`, `parent.chain_code`).
 
 ---
@@ -805,23 +818,23 @@ Inspect `schnorr448_sign`, `schnorr448_bip32_master_from_seed`, `schnorr448_bip3
 
 Auditors and integrators should evaluate these exact security boundaries:
 
-- **In-scope protections**:
-  - Software timing and cache/SRAM-bank side channels across SHA-256 transcripts, HMAC-SHA256 derivation, branchless `aux_rand` hedging, MuSig2* signing, and (via `decaf448.zig`) table-free scalar and group arithmetic.
-  - Unbiased 112-byte counter-mode scalar expansion (bias $< 2^{-448}$) preventing biased-nonce lattice key-recovery attacks.
-  - Strict canonical validation and non-malleability across single-signer Schnorr, BIP-32, and MuSig2* (rejecting non-canonical/identity keys, non-canonical `R`, $s \ge \ell$, zero `sk`, zero nonces, short seeds $< 16$ B, hardened public derivation, corrupted contexts/sessions, and tweak cancellations).
+- **Design goals and functional checks**
+  - Constant-time arithmetic for valid secret values is a design goal. Assurance depends on the exact build, compiler and hardware.
+  - Wide scalar reduction with a quantified bound for uniform input, as described in the [review](docs/audit-astra6.3max-361113.md).
+  - Canonical encodings and range checks for keys, signatures, nonce components and cached context fields. Callers must also verify that the context matches the agreed signing inputs.
   - Unconditional `SecNonce` consumption on `partialSign` (compile-time move-only in Rust; immediate unconditional zeroization in Zig/C) plus BIP-0327 footnote-13 self-verification.
   - Explicit `defer` zeroization (`std.crypto.secureZero` / `Scalar.zeroize`) of all internal hash states, HMAC key pads, `PRK`s, nonces, masked keys, tweaks, and C ABI staging buffers on both success and error paths.
 - **Caller responsibilities & inherent protocol/ABI limits**:
   - **MuSig2* `SecNonce` single-use**: Never serialize, clone, back up, or reuse a `SecNonce` across two signing sessions (even across VM snapshots or power-loss rollbacks) — reusing a `SecNonce` with distinct challenges leaks the signer's secret key.
   - **MuSig2* `CounterNonceGen` strict monotonicity**: Callers using `counterNonceGen` MUST persist and strictly increment `counter` atomically before releasing any `PubNonce`; repeating `(counter, sk)` across sessions leaks `sk`.
-  - **MuSig2* `DeterministicSign` last-signer rule**: Only a single stateless signer (who receives `aggothernonce` after all other signers commit) may use `deterministicSign` without fresh randomness; calling it twice with identical inputs and differing `aggothernonce` requires unique `aggothernonce` binding (already included in the transcript), and two co-signers cannot both wait for each other's nonce.
-  - **Pre-hashed 32-byte digests**: `sign`, `verify`, and MuSig2* accept fixed 32-byte digests, not arbitrary messages. Callers must hash raw messages with a collision-resistant 256-bit hash (e.g., SHA-256 with application-level domain separation) before signing.
+  - Use `deterministicSign` for a single designated last signer after collecting the public nonces of all other signers.
+  - The API signs 32-byte digests. If messages are prehashed with SHA-256, generic collision resistance is about 128 bits. Use application-level domain separation and a canonical encoding for the signed message.
   - **BIP-32 non-hardened parent recovery (inherent to BIP-32)**: Knowing a parent `xpub` (`pubkey` + `chain_code`) together with **any single** non-hardened child private key (`child_xprv.seckey`) recovers `parent.seckey = (child_seckey - tweak) mod l` and compromises all sibling keys. Always place hardened derivation (`index >= HARDENED_BIT`) across trust or isolation boundaries.
-  - **Public metadata branches**: Validation error returns, `key.len > 64` in `hmacSha256`, `seed.len` in `masterFromSeed`, `extra_in.len` in `nonceGen`, and `index >= HARDENED_BIT` branch on public metadata/validity outcomes, not secret bytes.
+  - Lengths, option presence, derivation indices and returned validation outcomes are public in this API. Do not assume indistinguishable execution across different options or error cases.
   - **Caller buffers & register spills**: In Zig and C, callers must wipe their own `seed`, `ExtendedSecretKey`, `SecretKey`, `SessionRand`, unused `SecNonce`, and `AuxRand` buffers using `decaf448.zeroize` / `decaf448_zeroize`. Passing or returning structs by value can leave secret copies in CPU registers or caller stack spill slots outside `secureZero`; high-assurance enclaves should scrub caller stack frames and volatile registers at enclave/interrupt boundaries.
 - **Out-of-scope threats**:
   - Physical side-channel attacks (SPA/DPA power analysis, electromagnetic emanations) — while fresh `aux_rand` / `session_rand` hedges nonce derivation, `decaf448.zig` does not include randomized projective coordinates or scalar blinding.
-  - Fault-injection / glitching attacks (voltage, clock, laser) — mitigated in MuSig2* `partialSign` via BIP-0327 footnote-13 self-verification and hedged nonces, but hardware countermeasures remain the platform's responsibility.
+  - Fault resistance depends on platform countermeasures. The partial-signature self-check covers the signing equation only.
   - Entropy generation / RNG quality for `seed`, `aux_rand`, and `session_rand`.
 
 ---

@@ -222,8 +222,8 @@ pub(crate) fn sign_seckey_raw(
 /// Produces a 112-byte hedged deterministic Schnorr [`Signature`] over a 32-byte
 /// pre-hashed `digest` under `sk`.
 ///
-/// Passing `aux_rand = None` follows the exact same branchless masking path as
-/// `Some(&[0u8; 32])`, yielding strictly deterministic signatures.
+/// Passing `aux_rand = None` yields the same deterministic signature as
+/// `Some(&[0u8; 32])`.
 pub fn sign(sk: &SecretKey, digest: &Digest, aux_rand: Option<&AuxRand>) -> Result<Signature> {
     sign_seckey_raw(&sk.0, digest, aux_rand)
 }

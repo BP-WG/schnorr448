@@ -3,9 +3,11 @@
 //! elliptic curve group (`decaf448.zig`) for fixed 32-byte message digests.
 //!
 //! Compatibility:
-//! - Aggregated outputs are standard 112-byte `(R || s)` Decaf448 Schnorr
-//!   signatures indistinguishable from single-signer signatures and natively
-//!   verifiable by `schnorr.verify(agg_pubkey, digest, sig)`.
+//! - Aggregated outputs use this library's 112-byte `(R || s)` Decaf448 Schnorr
+//!   format. Verify with `schnorr.verify(agg_pubkey, digest, sig)`.
+//! - Build contexts locally from the agreed ordered signer list and tweaks.
+//!   Callers check signer membership and the correspondence of keys, nonces
+//!   and partials. Cached fields alone cannot establish that correspondence.
 //! - Decaf448 is a prime-order group with unique canonical encodings and no
 //!   x-only y-parity negation, so all aggregate key tweaks are plain additive
 //!   tweaks `Q' = Q + t * G`, `tacc' = (tacc + t) mod l`.
@@ -47,9 +49,9 @@
 //!   identity components in individual `PubNonce`s (`InvalidNonce`), while
 //!   `AggNonce` and `aggothernonce` permit identity components (`cbytes_ext` /
 //!   `cpoint_ext`), and `sessionInit` substitutes `R = G` whenever `R1 + b*R2 == I`.
-//! - **Freestanding & constant-time**: Zero libc, zero heap allocation,
-//!   bounded stack usage, zero secret-dependent branches/table lookups, and
-//!   mandatory `defer` wiping of every secret temporary on all exit paths.
+//! - The freestanding implementation targets bounded stack usage and
+//!   constant-time arithmetic for valid secret inputs. Timing assurance
+//!   depends on the target, toolchain and build configuration.
 
 const std = @import("std");
 const decaf448 = @import("decaf448");
@@ -541,10 +543,10 @@ pub fn partialVerify(
     return raw.partialVerifyPtr(&psig, &pubnonce, &pk, &session);
 }
 
-/// Aggregates `psigs` for `session` into a standard 112-byte Schnorr signature
+/// Aggregates `psigs` for `session` into a 112-byte Schnorr signature
 /// `(session.final_nonce || (sum(s_i) + e * tacc) mod l)`.
 ///
-/// Output signatures verify directly with `schnorr.verify(session.keyagg_ctx.agg_pubkey, digest, sig)`.
+/// Always check the result with `schnorr.verify(session.keyagg_ctx.agg_pubkey, digest, sig)`.
 /// Returns `error.InvalidSignerCount` if `psigs.len == 0` or `> maxInt(u32)`,
 /// `error.InvalidContext` if `session` is invalid, or `error.InvalidPartialSig`
 /// if any partial signature scalar is `>= l`.
@@ -673,7 +675,7 @@ noinline fn detPrepareNonces(
 /// Stateless last-signer MuSig2* signing (BIP-0327 `DeterministicSign`).
 ///
 /// Derives `(k1, k2)` deterministically (or hedged with optional 32-byte
-/// `aux_rand`, where `null` executes the exact same branchless masking path as
+/// `aux_rand`, where `null` has the same effect on the nonce values as
 /// 32 zero bytes) from `sk`, `aggothernonce` (all co-signers' aggregated nonce,
 /// decoded via `cpoint_ext` so identity components are accepted), `keyagg_ctx`,
 /// and `digest`, then returns `(pubnonce, partial_sig)` without persistent
