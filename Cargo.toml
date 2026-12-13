@@ -1,7 +1,7 @@
 [workspace]
 members = [
-    "crates/schnorr448-ffi",
-    "crates/schnorr448",
+    "rust/schnorr448-ffi",
+    "rust/schnorr448",
 ]
 resolver = "3"
 

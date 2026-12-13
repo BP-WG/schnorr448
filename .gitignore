@@ -8,3 +8,14 @@ build-*/
 docgen_tmp/
 .zbscanhelper.zig
 target/
+.build/
+.swiftpm/
+.gradle/
+*.class
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+dist/
+node_modules/
+*.wasm

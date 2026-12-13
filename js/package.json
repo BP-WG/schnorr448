@@ -1,0 +1,40 @@
+{
+  "name": "schnorr448",
+  "version": "0.1.0",
+  "description": "Hedged deterministic SHA-256 Schnorr signatures, HMAC-SHA256 BIP-32 derivation, and MuSig2* (BIP-0327) multi-signatures over Decaf448 (RFC 9496).",
+  "license": "Apache-2.0",
+  "author": "Dr Maxim Orlovsky <orlovsky@lnp-bp.org>",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/BP-WG/schnorr448.git",
+    "directory": "js"
+  },
+  "keywords": [
+    "musig",
+    "musig2",
+    "schnorr",
+    "decaf448",
+    "curve448",
+    "edwards448",
+    "bip32",
+    "cryptography"
+  ],
+  "type": "module",
+  "main": "./src/index.js",
+  "types": "./src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.js"
+    }
+  },
+  "files": [
+    "src/",
+    "scripts/",
+    "zig/"
+  ],
+  "scripts": {
+    "build": "node scripts/build-wasm.js",
+    "test": "node --test test/*.test.js"
+  }
+}

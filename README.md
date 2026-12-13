@@ -3,7 +3,7 @@
 *__NB: The library has not undergone a full audit yet; use it at your own risks.
 It is strictly advised against using the library in any production system.__*
 
-A minimal, human-auditable, native Zig implementation of **hedged deterministic SHA-256 Schnorr signatures**, **HMAC-SHA256 BIP-32-like hierarchical key derivation**, and **MuSig2*** (adapted from [BIP-0327](https://github.com/bitcoin/bips/blob/master/bip-0327.mediawiki)) over the **Decaf448** prime-order elliptic curve group ([RFC 9496](https://www.rfc-editor.org/rfc/rfc9496)), built strictly on top of [`decaf448.zig`](https://github.com/cyphernet-labs/decaf448.zig). Exports a pure Zig module (`schnorr448`), a freestanding static C library (`libschnorr448.a` + `include/schnorr448.h`), and zero-dependency `#[no_std]` Rust crates (`schnorr448-ffi` + `schnorr448`).
+A minimal, human-auditable, native Zig implementation of **hedged deterministic SHA-256 Schnorr signatures**, **HMAC-SHA256 BIP-32-like hierarchical key derivation**, and **MuSig2*** (adapted from [BIP-0327](https://github.com/bitcoin/bips/blob/master/bip-0327.mediawiki)) over the **Decaf448** prime-order elliptic curve group ([RFC 9496](https://www.rfc-editor.org/rfc/rfc9496)), built strictly on top of [`decaf448.zig`](https://github.com/cyphernet-labs/decaf448.zig). Exports a pure Zig module (`schnorr448`), a freestanding static C library (`libschnorr448.a` + `include/schnorr448.h`), and zero-dependency wrappers for **Rust** (`rust/`), **Swift** (`swift/`), **Kotlin** (`kotlin/`), **Python** (`python/`), and **JavaScript / TypeScript** (`js/`).
 
 This library uses its own Decaf448 signature, key derivation and multisignature formats. Bitcoin implementations of BIPs 340, 32 and 327 use different keys and transcripts. See the [standards review and test results](docs/audit-astra6.3max-361113.md) for the differences and the limits of the checks.
 
@@ -24,7 +24,7 @@ Designed for security-critical systems, hardware wallets, and bare-metal embedde
 | Hedged deterministic Schnorr sign & strict non-malleable verify (32-byte digests) | Arbitrary-length streaming message signing (callers pre-hash to 32 bytes) |
 | HMAC-SHA256 BIP-32-like `xprv`/`xpub` derivation + non-hardened child tweak export | X448 Diffie-Hellman, ECIES, or encryption schemes |
 | MuSig2* adapted from BIP-0327, $n$-of-$n$ multi-signatures, tweaking, blame, counter & stateless modes | Threshold ($t$-of-$n$) signatures (FROST), interactive DKG, or batch verification |
-| Freestanding typed C99/C11/C++ static library & `#[no_std]` Rust crates | BIP-39 mnemonics, Base58/Bech32 serialization, OS RNG, or heap allocation |
+| Freestanding typed C99/C11/C++ static library & zero-dependency Rust, Swift, Kotlin, Python & JS/Wasm wrappers | BIP-39 mnemonics, Base58/Bech32 serialization, OS RNG, or heap allocation |
 
 ---
 
@@ -144,10 +144,22 @@ python3 tests/reference.py
 zig build check-embedded -Doptimize=ReleaseFast
 zig build check-embedded -Doptimize=ReleaseSmall
 
-# Build and test Rust crates (`schnorr448-ffi` and `schnorr448`, including `no_std`)
+# Build and test Rust crates (`rust/schnorr448-ffi` and `rust/schnorr448`, including `no_std`)
 cargo test --workspace
 cargo test --workspace --no-default-features
 cargo clippy --workspace --all-targets
+
+# Build and test Swift 6 package (`swift/`)
+swift test --package-path swift
+
+# Build and test Kotlin/JVM Panama FFM module (`kotlin/`, requires JDK 22+ & kotlinc)
+./kotlin/scripts/test.sh
+
+# Test Python 3.9+ ctypes package (`python/`)
+PYTHONPATH=python/src python3 -m unittest discover -s python/tests -v
+
+# Build Wasm & test JavaScript / TypeScript ESM package (`js/`)
+node --test js/test/*.test.js
 ```
 
 ---
@@ -323,10 +335,10 @@ Status codes (`schnorr448_status_t`):
 
 ### Rust Crates (`schnorr448` & `schnorr448-ffi`)
 
-The workspace under `crates/` provides two `#![no_std]`-compatible crates with zero external Rust dependencies:
+The workspace under `rust/` provides two `#![no_std]`-compatible crates with zero external Rust dependencies:
 
-- `crates/schnorr448-ffi`: Raw `#[repr(C)]` FFI bindings for `include/schnorr448.h` and `include/decaf448.h` (`links = "schnorr448"`). Compiles `libschnorr448.a` and `libdecaf448.a` automatically into Cargo's `OUT_DIR` via `zig build-lib` (or links prebuilt archives when `SCHNORR448_LIB_DIR` is set).
-- `crates/schnorr448`: Safe, zero-allocation native Rust API (`SecretKey`, `PublicKey`, `Keypair`, `Tweak`, `Signature`, `ExtendedSecretKey` / `Xprv`, `ExtendedPublicKey` / `Xpub`, `ChildIndex`, `decaf448::{Scalar, Element}`, and `musig2::{SecNonce, PubNonce, AggNonce, PartialSignature, KeyAggContext, Session, NonceGenOptions}`) with compile-time linear (move-only) `SecNonce`, automatic `Drop` zeroization (`decaf448_zeroize`), constant-time secret comparisons, and redacted `Debug` formatting.
+- `rust/schnorr448-ffi`: Raw `#[repr(C)]` FFI bindings for `include/schnorr448.h` and `include/decaf448.h` (`links = "schnorr448"`). Compiles `libschnorr448.a` and `libdecaf448.a` automatically into Cargo's `OUT_DIR` via `zig build-lib` (or links prebuilt archives when `SCHNORR448_LIB_DIR` is set).
+- `rust/schnorr448`: Safe, zero-allocation native Rust API (`SecretKey`, `PublicKey`, `Keypair`, `Tweak`, `Signature`, `ExtendedSecretKey` / `Xprv`, `ExtendedPublicKey` / `Xpub`, `ChildIndex`, `decaf448::{Scalar, Element}`, and `musig2::{SecNonce, PubNonce, AggNonce, PartialSignature, KeyAggContext, Session, NonceGenOptions}`) with compile-time linear (move-only) `SecNonce`, automatic `Drop` zeroization (`decaf448_zeroize`), constant-time secret comparisons, and redacted `Debug` formatting.
 
 ```rust
 use schnorr448::{
@@ -386,6 +398,17 @@ pub fn musig2_example(
     child_xpub.verify(digest, &sig)
 }
 ```
+
+### Swift, Kotlin, Python & JavaScript Wrappers
+
+Matching the Rust wrapper's zero-dependency design, four single-package language bindings delegate 100% of field/curve/protocol arithmetic and secret wiping (`decaf448_zeroize`) to the compiled Zig C ABI while keeping their raw FFI / Wasm plumbing internal:
+
+| Directory | Package / Module | Mechanism & Security Invariants |
+| --- | --- | --- |
+| [`swift/`](swift/README.md) | `Schnorr448` | Swift 6 package with internal `_CSchnorr448` Clang module + `ZigBuildPlugin`; compile-time noncopyable (`~Copyable`) `SecNonce`, zeroizing heap `SecretBox` (`deinit`), typed `throws(Schnorr448Error)`, redacted `debugDescription`. |
+| [`kotlin/`](kotlin/README.md) | `org.lnpbp.schnorr448` | JDK 22+ `java.lang.foreign` (Panama FFM, zero JNI, `internal` FFI bindings); off-heap `Arena` + `Cleaner` single-use `SecNonce`, `AutoCloseable` secrets, confined staging wipe, redacted `toString()`. |
+| [`python/`](python/README.md) | `schnorr448` | Python 3.9+ stdlib `ctypes` (`_ffi` `Structure` ABI layout checks); non-copyable/non-picklable single-use `SecNonce`, `weakref.finalize` + context-manager zeroization, redacted `__repr__`. |
+| [`js/`](js/README.md) | `schnorr448` | Zero-import `wasm32-freestanding` WebAssembly (~66 KB, ESM + `.d.ts` types); isolated linear-memory `ScratchArena` wiped in `finally`, `[Symbol.dispose]` + `FinalizationRegistry`, single-use `#consumed` `SecNonce`. |
 
 ---
 
@@ -493,7 +516,7 @@ Check these eight high-risk MuSig2* invariants line-by-line:
 1. **Freestanding header hygiene (`include/schnorr448.h`)**:
    - Confirm only `<stddef.h>`, `<stdint.h>`, and `"decaf448.h"` are included, wrapped in `#ifndef SCHNORR448_H` and `extern "C"`.
    - Confirm `schnorr448_status_t` aliases shared `decaf448.h` codes and defines protocol codes in `-100 .. -109` without colliding with `decaf448_status_t` (`0 .. -6`).
-   - Confirm all macros, all 13 `schnorr448_*_t` struct definitions, and all 18 `schnorr448_*` function prototypes match `src/c_api.zig` and `crates/schnorr448-ffi/src/lib.rs` verbatim.
+   - Confirm all macros, all 13 `schnorr448_*_t` struct definitions, and all 18 `schnorr448_*` function prototypes match `src/c_api.zig` and `rust/schnorr448-ffi/src/lib.rs` verbatim.
 2. **Exact 18-symbol export surface & layout assertions (`src/c_api.zig`)**:
    - Confirm only the 18 protocol `schnorr448_*` functions have `pub export fn ... callconv(.c)` (zero duplicated core `decaf448_*` symbols).
    - Confirm `comptime` `@sizeOf`/`@alignOf`/`@offsetOf` checks cover every C struct and match `root.KeyAggContext`, `root.Session`, and `root.SecNonce` byte-for-byte.
@@ -505,11 +528,11 @@ Check these eight high-risk MuSig2* invariants line-by-line:
 4. **In-place aliasing, error atomicity & wiping**:
    - Confirm every output-writing function stages inputs/outputs on the stack before writing `out.*` and wipes all staged secrets (`sk`, `chain_code`, `aux_rand`, `session_rand`, `tweak`, `secnonce`) via `defer`.
 
-#### Phase 7 — Build Graph & Rust FFI Verification: `build.zig`, `build.zig.zon`, `crates/`
+#### Phase 7 — Build Graph & Language FFI Verification: `build.zig`, `build.zig.zon`, `rust/`, `swift/`, `kotlin/`, `python/`, `js/`
 
 1. Confirm `libschnorr448.a` and `check-embedded` use `.link_libc = false` and are rooted at `src/c_api.zig` (while the public Zig module `schnorr448` is rooted at `src/root.zig`).
 2. Confirm `dual_lib_tests` in `build.zig` links **both** `libdecaf448.a` and `libschnorr448.a` through translated headers and exercises BIP-32 tweak + MuSig2* + `schnorr448_verify`.
-3. Confirm `PublicKey` and all `crates/schnorr448/src/musig2.rs` newtypes are `#[repr(transparent)]` with compile-time layout assertions, `SecNonce` has no `Copy`/`Clone` and wipes on `Drop`, and empty slices never pass dangling pointers across FFI.
+3. Confirm `PublicKey` and all `rust/schnorr448/src/musig2.rs` newtypes are `#[repr(transparent)]` with compile-time layout assertions, `SecNonce` is single-use across all language wrappers (move-only in Rust and Swift `~Copyable`; unconditionally zeroized and invalidated in Kotlin, Python, and JavaScript) and wipes on drop/close/finalization, and empty slices never pass dangling pointers across FFI.
 
 ---
 
@@ -822,7 +845,7 @@ Auditors and integrators should evaluate these exact security boundaries:
   - Constant-time arithmetic for valid secret values is a design goal. Assurance depends on the exact build, compiler and hardware.
   - Wide scalar reduction with a quantified bound for uniform input, as described in the [review](docs/audit-astra6.3max-361113.md).
   - Canonical encodings and range checks for keys, signatures, nonce components and cached context fields. Callers must also verify that the context matches the agreed signing inputs.
-  - Unconditional `SecNonce` consumption on `partialSign` (compile-time move-only in Rust; immediate unconditional zeroization in Zig/C) plus BIP-0327 footnote-13 self-verification.
+  - Unconditional `SecNonce` consumption on `partialSign` (compile-time move-only in Rust and Swift; immediate unconditional zeroization and single-use invalidation in Zig, C, Kotlin, Python, and JavaScript) plus BIP-0327 footnote-13 self-verification.
   - Explicit `defer` zeroization (`std.crypto.secureZero` / `Scalar.zeroize`) of all internal hash states, HMAC key pads, `PRK`s, nonces, masked keys, tweaks, and C ABI staging buffers on both success and error paths.
 - **Caller responsibilities & inherent protocol/ABI limits**:
   - **MuSig2* `SecNonce` single-use**: Never serialize, clone, back up, or reuse a `SecNonce` across two signing sessions (even across VM snapshots or power-loss rollbacks) — reusing a `SecNonce` with distinct challenges leaks the signer's secret key.
