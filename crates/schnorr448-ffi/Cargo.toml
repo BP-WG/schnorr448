@@ -7,6 +7,8 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
+keywords.workspace = true
+categories = ["cryptography", "external-ffi-bindings", "no-std", "no-std::no-alloc", "embedded"]
 links = "schnorr448"
 
 [lib]

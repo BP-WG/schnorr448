@@ -12,6 +12,7 @@ rust-version = "1.85"
 license = "Apache-2.0"
 authors = ["Dr Maxim Orlovsky <orlovsky@lnp-bp.org>"]
 repository = "https://github.com/BP-WG/schnorr448"
+keywords = ["musig", "schnorr", "decaf448", "curve448", "edwards448"]
 
 [workspace.lints.rust]
 missing_docs = "warn"
