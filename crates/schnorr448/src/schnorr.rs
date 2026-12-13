@@ -12,13 +12,13 @@ use crate::{
 };
 
 /// Canonical `(R || s)` Schnorr signature length in bytes (`112`).
-pub const SIGNATURE_LEN: usize = ffi::DECAF448_SIG_LEN;
+pub const SIGNATURE_LEN: usize = ffi::SCHNORR448_SIG_LEN;
 
 /// Fixed pre-hashed message digest length in bytes (`32`).
-pub const DIGEST_LEN: usize = ffi::DECAF448_DIGEST_LEN;
+pub const DIGEST_LEN: usize = ffi::SCHNORR448_DIGEST_LEN;
 
 /// Auxiliary randomness length in bytes (`32`).
-pub const AUX_RAND_LEN: usize = ffi::DECAF448_AUX_RAND_LEN;
+pub const AUX_RAND_LEN: usize = ffi::SCHNORR448_AUX_RAND_LEN;
 
 /// Fixed 32-byte pre-hashed message digest signed and verified by Schnorr.
 pub type Digest = [u8; DIGEST_LEN];
@@ -32,7 +32,7 @@ pub type AuxRand = [u8; AUX_RAND_LEN];
 /// (`bytes[0..56]`) followed by a canonical 56-byte little-endian scalar `s`
 /// strictly in `[0, l - 1]` (`bytes[56..112]`).
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Signature(pub(crate) ffi::decaf448_sig_t);
+pub struct Signature(pub(crate) ffi::schnorr448_sig_t);
 
 impl Signature {
     /// Validates and constructs a canonical 112-byte `(R || s)` Schnorr signature.
@@ -57,7 +57,7 @@ impl Signature {
         if !r_ok || !s_ok {
             return Err(Error::InvalidSignature);
         }
-        Ok(Self(ffi::decaf448_sig_t { bytes }))
+        Ok(Self(ffi::schnorr448_sig_t { bytes }))
     }
 
     /// Validates and constructs a canonical Schnorr signature from a 112-byte slice.
@@ -196,24 +196,24 @@ pub(crate) fn sign_seckey_raw(
     digest: &Digest,
     aux_rand: Option<&AuxRand>,
 ) -> Result<Signature> {
-    let raw_digest = ffi::decaf448_digest_t { bytes: *digest };
-    let mut raw_aux = aux_rand.map(|aux| ffi::decaf448_aux_rand_t { bytes: *aux });
+    let raw_digest = ffi::schnorr448_digest_t { bytes: *digest };
+    let mut raw_aux = aux_rand.map(|aux| ffi::schnorr448_aux_rand_t { bytes: *aux });
     let aux_ptr = match &raw_aux {
         Some(a) => ptr::from_ref(a),
         None => ptr::null(),
     };
 
-    let mut out_sig = ffi::decaf448_sig_t {
+    let mut out_sig = ffi::schnorr448_sig_t {
         bytes: [0u8; SIGNATURE_LEN],
     };
     // SAFETY: `out_sig`, `sk`, and `raw_digest` are valid structs;
     // `aux_ptr` is either null or points to `raw_aux` for the duration of the call.
-    let rc = unsafe { ffi::decaf448_schnorr_sign(&mut out_sig, sk, &raw_digest, aux_ptr) };
+    let rc = unsafe { ffi::schnorr448_sign(&mut out_sig, sk, &raw_digest, aux_ptr) };
     if let Some(a) = &mut raw_aux {
         zeroize(&mut a.bytes);
     }
 
-    if rc != ffi::DECAF448_OK {
+    if rc != ffi::SCHNORR448_OK {
         return Err(Error::from_proto_status(rc, false));
     }
     Ok(Signature(out_sig))
@@ -231,10 +231,10 @@ pub fn sign(sk: &SecretKey, digest: &Digest, aux_rand: Option<&AuxRand>) -> Resu
 /// Strictly verifies a 112-byte `(R || s)` Schnorr [`Signature`] over a 32-byte
 /// `digest` against [`PublicKey`] `pk`.
 pub fn verify(pk: &PublicKey, digest: &Digest, sig: &Signature) -> Result<()> {
-    let raw_digest = ffi::decaf448_digest_t { bytes: *digest };
+    let raw_digest = ffi::schnorr448_digest_t { bytes: *digest };
     // SAFETY: `pk.0`, `raw_digest`, and `sig.0` are valid stack structs.
-    let rc = unsafe { ffi::decaf448_schnorr_verify(&pk.0, &raw_digest, &sig.0) };
-    if rc != ffi::DECAF448_OK {
+    let rc = unsafe { ffi::schnorr448_verify(&pk.0, &raw_digest, &sig.0) };
+    if rc != ffi::SCHNORR448_OK {
         return Err(Error::from_proto_status(rc, true));
     }
     Ok(())
@@ -252,11 +252,11 @@ pub fn verify_raw(
     sig: &[u8; SIGNATURE_LEN],
 ) -> Result<()> {
     let raw_pk = ffi::decaf448_pubkey_t { bytes: *pk };
-    let raw_digest = ffi::decaf448_digest_t { bytes: *digest };
-    let raw_sig = ffi::decaf448_sig_t { bytes: *sig };
+    let raw_digest = ffi::schnorr448_digest_t { bytes: *digest };
+    let raw_sig = ffi::schnorr448_sig_t { bytes: *sig };
     // SAFETY: `raw_pk`, `raw_digest`, and `raw_sig` are valid stack structs.
-    let rc = unsafe { ffi::decaf448_schnorr_verify(&raw_pk, &raw_digest, &raw_sig) };
-    if rc != ffi::DECAF448_OK {
+    let rc = unsafe { ffi::schnorr448_verify(&raw_pk, &raw_digest, &raw_sig) };
+    if rc != ffi::SCHNORR448_OK {
         return Err(Error::from_proto_status(rc, true));
     }
     Ok(())

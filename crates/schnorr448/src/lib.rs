@@ -1,10 +1,12 @@
 //! Safe, zeroizing, `#[no_std]`-compatible Rust API for **hedged deterministic
-//! SHA-256 Schnorr signatures** and **HMAC-SHA256 BIP-32-like hierarchical key
-//! derivation** over the RFC 9496 **Decaf448** prime-order elliptic curve group.
+//! SHA-256 Schnorr signatures**, **HMAC-SHA256 BIP-32-like hierarchical key
+//! derivation**, and **MuSig2*** (BIP-0327 $n$-of-$n$ two-round Schnorr
+//! multi-signatures) over the RFC 9496 **Decaf448** prime-order elliptic curve
+//! group.
 //!
 //! Built on top of [`schnorr448_ffi`], delegating all finite-field, scalar,
 //! curve, encoding, transcript hashing, and constant-time secret wiping to the
-//! freestanding Zig C static libraries (`libdecaf448_schnorr_bip32.a` and
+//! freestanding Zig C static libraries (`libschnorr448.a` and
 //! `libdecaf448.a`) with zero external Rust crate dependencies and zero heap
 //! allocation.
 //!
@@ -44,16 +46,23 @@ pub mod bip32;
 pub mod decaf448;
 mod error;
 pub mod keys;
+pub mod musig2;
 pub mod schnorr;
 mod util;
 
 pub use bip32::{
     CHAIN_CODE_LEN, ChainCode, ChildIndex, EXTENDED_KEY_LEN, ExtendedPublicKey, ExtendedSecretKey,
-    HARDENED_BIT, MIN_SEED_LEN, Xprv, Xpub, derive_child_public, derive_child_secret,
-    master_from_seed, to_extended_public,
+    HARDENED_BIT, MIN_SEED_LEN, Xprv, Xpub, derive_child_public, derive_child_public_with_tweak,
+    derive_child_secret, master_from_seed, to_extended_public,
 };
 pub use error::{Error, Result};
 pub use keys::{Keypair, PUBLIC_KEY_LEN, PublicKey, SECRET_KEY_LEN, SecretKey, TWEAK_LEN, Tweak};
+pub use musig2::{
+    AGGNONCE_LEN, AggNonce, KEYAGG_CTX_LEN, KeyAggContext, NonceGenOptions, PARTIAL_SIG_LEN,
+    PUBNONCE_LEN, PartialSignature, PubNonce, SECNONCE_LEN, SESSION_LEN, SESSION_RAND_LEN,
+    SecNonce, Session, SessionRand, counter_nonce_gen, deterministic_sign, key_agg, nonce_agg,
+    nonce_gen, sort_pubkeys,
+};
 pub use schnorr::{
     AUX_RAND_LEN, AuxRand, DIGEST_LEN, Digest, SIGNATURE_LEN, Signature, sign, verify, verify_raw,
 };

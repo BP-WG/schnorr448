@@ -1,6 +1,8 @@
 //! Native Zig implementation of **hedged deterministic SHA-256 Schnorr
-//! signatures** and **HMAC-SHA256 BIP-32 hierarchical key derivation** over
-//! the RFC 9496 **Decaf448** prime-order elliptic curve group (`decaf448.zig`).
+//! signatures**, **HMAC-SHA256 BIP-32 hierarchical key derivation**, and
+//! **MuSig2*** ($n$-of-$n$ two-round Schnorr multi-signatures modeled on
+//! BIP-0327) over the RFC 9496 **Decaf448** prime-order elliptic curve group
+//! (`decaf448.zig`).
 //!
 //! Design properties:
 //! - Pure freestanding Zig (no libc, no heap allocator, bounded stack usage,
@@ -8,10 +10,10 @@
 //! - Delegates all finite-field, scalar, Edwards448, RFC 9496 encoding, key
 //!   validation, and homomorphic additive-tweak math to `decaf448.zig`,
 //!   isolating SHA-256 transcripts and protocol logic in `hash.zig`,
-//!   `schnorr.zig`, and `bip32.zig`.
+//!   `schnorr.zig`, `bip32.zig`, and `musig2.zig`.
 //! - Pure Zig module entry point with zero C `export fn` symbols so downstream
 //!   Zig packages can import this module without symbol collisions against
-//!   `libdecaf448.a` or `libdecaf448_schnorr_bip32.a`.
+//!   `libdecaf448.a` or `libschnorr448.a`.
 
 const std = @import("std");
 const schnorr = @import("schnorr.zig");
@@ -19,22 +21,18 @@ const bip32 = @import("bip32.zig");
 
 /// Underlying RFC 9496 Decaf448 core math module (`decaf448.zig`).
 pub const decaf448 = @import("decaf448");
+/// Pure-Zig BIP-0327 MuSig2* multi-signature submodule over Decaf448.
+pub const musig2 = @import("musig2.zig");
 
 /// Canonical 56-byte little-endian private key encoding a scalar in `[1, l - 1]`.
 pub const SecretKey = decaf448.SecretKey;
 /// Canonical 56-byte RFC 9496 Decaf448 public key encoding a non-identity element.
 pub const PublicKey = decaf448.PublicKey;
+/// Canonical 56-byte little-endian additive tweak encoding a scalar in `[0, l - 1]`.
+pub const Tweak = decaf448.Tweak;
 
-/// Error set returned by Schnorr signature and BIP-32 key derivation operations.
-pub const Error = error{
-    InvalidSecretKey,
-    InvalidPublicKey,
-    InvalidSignature,
-    VerificationFailed,
-    InvalidSeed,
-    HardenedPublicDerivation,
-    DerivationFailed,
-};
+/// Unified error set returned by Schnorr, BIP-32, and MuSig2* operations.
+pub const Error = schnorr.Error || bip32.Error || musig2.Error;
 
 /// Canonical 112-byte Schnorr signature encoding `R || s`.
 pub const Signature = schnorr.Signature;
@@ -49,6 +47,9 @@ pub const ChainCode = bip32.ChainCode;
 pub const ExtendedSecretKey = bip32.ExtendedSecretKey;
 /// Extended public key pairing a canonical Decaf448 public key with a chain code.
 pub const ExtendedPublicKey = bip32.ExtendedPublicKey;
+/// Result of non-hardened child public derivation pairing the child `xpub` with
+/// its intermediate canonical additive tweak scalar.
+pub const DerivedPublicChild = bip32.DerivedPublicChild;
 /// Bit 31 mask distinguishing hardened (`>= 0x8000_0000`) from non-hardened indices.
 pub const HARDENED_BIT: u32 = bip32.HARDENED_BIT;
 
@@ -65,6 +66,52 @@ pub const toExtendedPublic = bip32.toExtendedPublic;
 pub const deriveChildSecret = bip32.deriveChildSecret;
 /// Derives a non-hardened child extended public key at `index`.
 pub const deriveChildPublic = bip32.deriveChildPublic;
+/// Derives a non-hardened child extended public key and its additive tweak scalar at `index`.
+pub const deriveChildPublicWithTweak = bip32.deriveChildPublicWithTweak;
+
+/// Caller-supplied 32-byte fresh session randomness for MuSig2* `nonceGen`.
+pub const SessionRand = musig2.SessionRand;
+/// Single-use MuSig2* secret nonce `(k1, k2, pk)` wiped unconditionally on `partialSign`.
+pub const SecNonce = musig2.SecNonce;
+/// Individual signer 112-byte MuSig2* public nonce `R1 || R2`.
+pub const PubNonce = musig2.PubNonce;
+/// Aggregated 112-byte MuSig2* public nonce `R1 || R2` (identity allowed per BIP-0327).
+pub const AggNonce = musig2.AggNonce;
+/// Canonical 56-byte MuSig2* partial signature scalar `s_i` in `[0, l - 1]`.
+pub const PartialSignature = musig2.PartialSignature;
+/// Fixed-size 200-byte cached MuSig2* key-aggregation context.
+pub const KeyAggContext = musig2.KeyAggContext;
+/// Fixed-size 368-byte cached MuSig2* signing session.
+pub const Session = musig2.Session;
+/// Pair of `(secnonce, pubnonce)` produced by `nonceGen` and `counterNonceGen`.
+pub const NoncePair = musig2.NoncePair;
+/// Result of stateless `deterministicSign` pairing `pubnonce` and `partial_sig`.
+pub const DeterministicSignResult = musig2.DeterministicSignResult;
+/// Optional defense-in-depth inputs bound into `nonceGen`'s transcript.
+pub const NonceGenOptions = musig2.NonceGenOptions;
+
+/// Sorts public keys in-place in ascending lexicographical byte order.
+pub const sortPubkeys = musig2.sortPubkeys;
+/// Aggregates participant public keys into a cached `KeyAggContext`.
+pub const keyAgg = musig2.keyAgg;
+/// Applies a plain additive tweak scalar to a `KeyAggContext`.
+pub const applyTweak = musig2.applyTweak;
+/// Generates a fresh single-use MuSig2* `(SecNonce, PubNonce)` pair.
+pub const nonceGen = musig2.nonceGen;
+/// Generates a deterministic counter-mode MuSig2* `(SecNonce, PubNonce)` pair.
+pub const counterNonceGen = musig2.counterNonceGen;
+/// Aggregates individual signer public nonces into an `AggNonce`.
+pub const nonceAgg = musig2.nonceAgg;
+/// Initializes a cached MuSig2* signing `Session`.
+pub const sessionInit = musig2.sessionInit;
+/// Signs a MuSig2* `Session`, unconditionally wiping `secnonce` and self-verifying.
+pub const partialSign = musig2.partialSign;
+/// Verifies an individual signer's partial signature for identifiable aborts.
+pub const partialVerify = musig2.partialVerify;
+/// Aggregates partial signatures into a standard 112-byte Decaf448 Schnorr signature.
+pub const partialSigAgg = musig2.partialSigAgg;
+/// Performs stateless last-signer MuSig2* signing without persistent `SecNonce` state.
+pub const deterministicSign = musig2.deterministicSign;
 
 // ============================================================================
 // Module Test Wiring & End-to-End Integration Tests
@@ -75,6 +122,7 @@ test {
     std.testing.refAllDecls(@import("hash.zig"));
     std.testing.refAllDecls(@import("schnorr.zig"));
     std.testing.refAllDecls(@import("bip32.zig"));
+    std.testing.refAllDecls(@import("musig2.zig"));
 }
 
 const testing = std.testing;
@@ -120,6 +168,12 @@ test "end-to-end BIP-32 derivation and Schnorr sign/verify pipeline" {
     var xprv_0 = try deriveChildSecret(account_xprv, 0);
     defer zeroizeXprv(&xprv_0);
     const xpub_0 = try deriveChildPublic(account_xpub, 0);
+    const derived_0: DerivedPublicChild = try deriveChildPublicWithTweak(account_xpub, 0);
+    try testing.expectEqual(xpub_0, derived_0.xpub);
+    try testing.expectEqual(
+        xpub_0.pubkey,
+        try decaf448.tweakAddPublic(account_xpub.pubkey, derived_0.tweak),
+    );
     try testing.expectEqual(try toExtendedPublic(xprv_0), xpub_0);
 
     var xprv_1 = try deriveChildSecret(xprv_0, 1);
@@ -320,4 +374,216 @@ test "end-to-end constant-time taint check across BIP-32 and Schnorr" {
 
     try verify(pub_child_xpub.pubkey, digest, sig_det);
     try verify(pub_child_xpub.pubkey, digest, sig_hedged);
+}
+
+test "end-to-end BIP-32 non-hardened watch-only aggregate derivation + MuSig2 signing" {
+    // 3 co-signers derive independent hardened account keys via BIP-32.
+    var seeds = [3][32]u8{
+        fillPattern(32, 19, 3),
+        fillPattern(32, 37, 11),
+        fillPattern(32, 59, 23),
+    };
+    defer for (&seeds) |*s| decaf448.zeroize(s);
+
+    var sks: [3]SecretKey = undefined;
+    defer for (&sks) |*sk| decaf448.zeroize(sk);
+    var pks: [3]PublicKey = undefined;
+
+    for (0..3) |i| {
+        var master = try masterFromSeed(&seeds[i]);
+        defer zeroizeXprv(&master);
+        var acct = try deriveChildSecret(master, HARDENED_BIT | @as(u32, @intCast(i)));
+        defer zeroizeXprv(&acct);
+        sks[i] = acct.seckey;
+        pks[i] = (try toExtendedPublic(acct)).pubkey;
+    }
+
+    // Sort public keys canonically while tracking each signer's matching secret key.
+    var sorted_pks = pks;
+    try sortPubkeys(&sorted_pks);
+
+    var sorted_sks: [3]SecretKey = undefined;
+    defer for (&sorted_sks) |*sk| decaf448.zeroize(sk);
+    for (sorted_pks, 0..) |spk, i| {
+        for (pks, 0..) |pk, j| {
+            if (std.mem.eql(u8, &spk, &pk)) {
+                sorted_sks[i] = sks[j];
+                break;
+            }
+        }
+    }
+
+    // Aggregate public keys and wrap with a shared BIP-32 watch-only chain code.
+    const agg_ctx_0 = try keyAgg(&sorted_pks);
+    const shared_cc: ChainCode = fillPattern(32, 83, 17);
+    const agg_xpub_0: ExtendedPublicKey = .{
+        .pubkey = agg_ctx_0.agg_pubkey,
+        .chain_code = shared_cc,
+    };
+
+    // Derive multi-level non-hardened child path / 0 / 7 / 42 via deriveChildPublicWithTweak
+    // and apply each tweak to KeyAggContext; verify byte-for-byte equality at every level.
+    var cur_xpub = agg_xpub_0;
+    var cur_ctx = agg_ctx_0;
+    var intermediate_xpubs: [3]ExtendedPublicKey = undefined;
+
+    for ([_]u32{ 0, 7, 42 }, 0..) |idx, level| {
+        const plain_child = try deriveChildPublic(cur_xpub, idx);
+        const derived = try deriveChildPublicWithTweak(cur_xpub, idx);
+        try testing.expectEqual(plain_child, derived.xpub);
+
+        cur_ctx = try applyTweak(cur_ctx, derived.tweak);
+        try testing.expectEqual(derived.xpub.pubkey, cur_ctx.agg_pubkey);
+
+        cur_xpub = derived.xpub;
+        intermediate_xpubs[level] = cur_xpub;
+    }
+
+    const leaf_xpub = intermediate_xpubs[2];
+    const sibling_xpub = try deriveChildPublic(intermediate_xpubs[1], 43);
+    const digest: Digest = fillPattern(32, 101, 29);
+
+    // Cooperative signing combining nonceGen (signer 0), counterNonceGen (signer 1),
+    // and stateless deterministicSign (signer 2, both deterministic and hedged).
+    var np0 = try nonceGen(fillPattern(32, 13, 1), sorted_pks[0], .{
+        .sk = sorted_sks[0],
+        .aggpk = cur_ctx.agg_pubkey,
+        .digest = digest,
+        .extra_in = "bip32-musig2-leaf",
+    });
+    defer np0.secnonce.zeroize();
+
+    var np1 = try counterNonceGen(1, sorted_sks[1], sorted_pks[1], cur_ctx.agg_pubkey, digest, "ctr-1");
+    defer np1.secnonce.zeroize();
+
+    const agg_other = try nonceAgg(&.{ np0.pubnonce, np1.pubnonce });
+    var aux_rand: AuxRand = fillPattern(32, 67, 5);
+    defer decaf448.zeroize(&aux_rand);
+
+    const det_res_null = try deterministicSign(sorted_sks[2], agg_other, cur_ctx, digest, null);
+    const det_res_hedged = try deterministicSign(sorted_sks[2], agg_other, cur_ctx, digest, aux_rand);
+    try testing.expect(!std.mem.eql(u8, &det_res_null.pubnonce, &det_res_hedged.pubnonce));
+
+    for ([_]DeterministicSignResult{ det_res_null, det_res_hedged }) |res2| {
+        const aggnonce = try nonceAgg(&.{ np0.pubnonce, np1.pubnonce, res2.pubnonce });
+        const session = try sessionInit(cur_ctx, aggnonce, digest);
+
+        var sn0 = np0.secnonce;
+        var sn1 = np1.secnonce;
+        defer sn0.zeroize();
+        defer sn1.zeroize();
+
+        const psig0 = try partialSign(&sn0, sorted_sks[0], session);
+        const psig1 = try partialSign(&sn1, sorted_sks[1], session);
+        try testing.expectError(error.InvalidNonce, partialSign(&sn0, sorted_sks[0], session));
+
+        try partialVerify(psig0, np0.pubnonce, sorted_pks[0], session);
+        try partialVerify(psig1, np1.pubnonce, sorted_pks[1], session);
+        try partialVerify(res2.partial_sig, res2.pubnonce, sorted_pks[2], session);
+
+        const sig = try partialSigAgg(&.{ psig0, psig1, res2.partial_sig }, session);
+
+        // Standard single-signer Schnorr verifier accepts the MuSig2 signature under leaf_xpub.pubkey!
+        try verify(leaf_xpub.pubkey, digest, sig);
+
+        // Verification against ancestor, intermediate, and sibling keys must fail.
+        try testing.expectError(error.VerificationFailed, verify(agg_xpub_0.pubkey, digest, sig));
+        try testing.expectError(error.VerificationFailed, verify(intermediate_xpubs[0].pubkey, digest, sig));
+        try testing.expectError(error.VerificationFailed, verify(intermediate_xpubs[1].pubkey, digest, sig));
+        try testing.expectError(error.VerificationFailed, verify(sibling_xpub.pubkey, digest, sig));
+    }
+}
+
+test "end-to-end constant-time taint check across BIP-32 and MuSig2" {
+    const ts = std.crypto.timing_safe;
+
+    var seed0 = fillPattern(32, 41, 7);
+    var seed1 = fillPattern(32, 73, 19);
+    defer decaf448.zeroize(&seed0);
+    defer decaf448.zeroize(&seed1);
+
+    var rand0: SessionRand = fillPattern(32, 29, 5);
+    var aux1: AuxRand = fillPattern(32, 61, 13);
+    defer decaf448.zeroize(&rand0);
+    defer decaf448.zeroize(&aux1);
+
+    const digest: Digest = fillPattern(32, 89, 31);
+    const shared_cc: ChainCode = fillPattern(32, 47, 11);
+
+    // Public reference outputs computed before classifying secrets.
+    var ref_pks: [2]PublicKey = undefined;
+    var ref_leaf_pk: PublicKey = undefined;
+    var ref_sig: Signature = undefined;
+    {
+        var m0 = try masterFromSeed(&seed0);
+        defer zeroizeXprv(&m0);
+        var m1 = try masterFromSeed(&seed1);
+        defer zeroizeXprv(&m1);
+
+        ref_pks[0] = (try toExtendedPublic(m0)).pubkey;
+        ref_pks[1] = (try toExtendedPublic(m1)).pubkey;
+
+        const ctx0 = try keyAgg(&ref_pks);
+        const derived = try deriveChildPublicWithTweak(.{ .pubkey = ctx0.agg_pubkey, .chain_code = shared_cc }, 5);
+        const ctx1 = try applyTweak(ctx0, derived.tweak);
+        ref_leaf_pk = ctx1.agg_pubkey;
+
+        var np0 = try nonceGen(rand0, ref_pks[0], .{ .sk = m0.seckey, .aggpk = ctx1.agg_pubkey, .digest = digest });
+        defer np0.secnonce.zeroize();
+        const agg_other = try nonceAgg(&.{np0.pubnonce});
+        const det1 = try deterministicSign(m1.seckey, agg_other, ctx1, digest, aux1);
+        const aggnonce = try nonceAgg(&.{ np0.pubnonce, det1.pubnonce });
+        const session = try sessionInit(ctx1, aggnonce, digest);
+        const psig0 = try partialSign(&np0.secnonce, m0.seckey, session);
+        ref_sig = try partialSigAgg(&.{ psig0, det1.partial_sig }, session);
+    }
+
+    // Classify secret seeds, session randomness, and auxiliary randomness.
+    ts.classify(&seed0);
+    ts.classify(&seed1);
+    ts.classify(&rand0);
+    ts.classify(&aux1);
+
+    var m0 = try masterFromSeed(&seed0);
+    defer zeroizeXprv(&m0);
+    var m1 = try masterFromSeed(&seed1);
+    defer zeroizeXprv(&m1);
+
+    var pk0 = (try toExtendedPublic(m0)).pubkey;
+    var pk1 = (try toExtendedPublic(m1)).pubkey;
+    ts.declassify(&pk0);
+    ts.declassify(&pk1);
+
+    const ctx0 = try keyAgg(&.{ pk0, pk1 });
+    const derived = try deriveChildPublicWithTweak(.{ .pubkey = ctx0.agg_pubkey, .chain_code = shared_cc }, 5);
+    const ctx1 = try applyTweak(ctx0, derived.tweak);
+
+    var np0 = try nonceGen(rand0, pk0, .{ .sk = m0.seckey, .aggpk = ctx1.agg_pubkey, .digest = digest });
+    defer np0.secnonce.zeroize();
+    ts.declassify(&np0.pubnonce);
+
+    const agg_other = try nonceAgg(&.{np0.pubnonce});
+    var det1 = try deterministicSign(m1.seckey, agg_other, ctx1, digest, aux1);
+    ts.declassify(&det1.pubnonce);
+    ts.declassify(&det1.partial_sig);
+
+    const aggnonce = try nonceAgg(&.{ np0.pubnonce, det1.pubnonce });
+    const session = try sessionInit(ctx1, aggnonce, digest);
+    var psig0 = try partialSign(&np0.secnonce, m0.seckey, session);
+
+    ts.declassify(&psig0);
+    ts.declassify(std.mem.asBytes(&np0.secnonce));
+    ts.declassify(&m0.seckey);
+    ts.declassify(&m0.chain_code);
+    ts.declassify(&m1.seckey);
+    ts.declassify(&m1.chain_code);
+    ts.declassify(&seed0);
+    ts.declassify(&seed1);
+    ts.declassify(&rand0);
+    ts.declassify(&aux1);
+
+    const sig = try partialSigAgg(&.{ psig0, det1.partial_sig }, session);
+    try testing.expectEqual(ref_leaf_pk, ctx1.agg_pubkey);
+    try testing.expectEqual(ref_sig, sig);
+    try verify(ctx1.agg_pubkey, digest, sig);
 }

@@ -316,6 +316,7 @@ impl FromStr for SecretKey {
 }
 
 /// Canonical 56-byte RFC 9496 Decaf448 public key encoding a non-identity group element.
+#[repr(transparent)]
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PublicKey(pub(crate) ffi::decaf448_pubkey_t);
 

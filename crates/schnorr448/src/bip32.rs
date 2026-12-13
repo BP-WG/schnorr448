@@ -5,13 +5,13 @@ use core::{fmt, ptr::NonNull, str::FromStr};
 use schnorr448_ffi as ffi;
 
 use crate::{
-    AuxRand, Digest, Error, PublicKey, Result, SecretKey, Signature,
-    keys::{PUBLIC_KEY_LEN, SECRET_KEY_LEN},
+    AuxRand, Digest, Error, PublicKey, Result, SecretKey, Signature, Tweak,
+    keys::{PUBLIC_KEY_LEN, SECRET_KEY_LEN, TWEAK_LEN},
     util::{ct_eq, decode_hex, fmt_hex_lower, fmt_hex_upper, zeroize},
 };
 
 /// BIP-32 chain code length in bytes (`32`).
-pub const CHAIN_CODE_LEN: usize = ffi::DECAF448_CHAINCODE_LEN;
+pub const CHAIN_CODE_LEN: usize = ffi::SCHNORR448_CHAINCODE_LEN;
 
 /// Serialized extended key (`xprv` / `xpub`) length in bytes (`88` = `56` + `32`).
 pub const EXTENDED_KEY_LEN: usize = SECRET_KEY_LEN + CHAIN_CODE_LEN;
@@ -20,17 +20,17 @@ pub const EXTENDED_KEY_LEN: usize = SECRET_KEY_LEN + CHAIN_CODE_LEN;
 pub const MIN_SEED_LEN: usize = 16;
 
 /// Bit 31 mask distinguishing hardened (`>= 0x8000_0000`) from normal (`< 0x8000_0000`) child indices.
-pub const HARDENED_BIT: u32 = ffi::DECAF448_HARDENED_BIT;
+pub const HARDENED_BIT: u32 = ffi::SCHNORR448_HARDENED_BIT;
 
 /// 32-byte HMAC-SHA256 chain code bound to an extended key.
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ChainCode(pub(crate) ffi::decaf448_chaincode_t);
+pub struct ChainCode(pub(crate) ffi::schnorr448_chaincode_t);
 
 impl ChainCode {
     /// Constructs a chain code from 32 bytes.
     #[must_use]
     pub const fn from_bytes(bytes: [u8; CHAIN_CODE_LEN]) -> Self {
-        Self(ffi::decaf448_chaincode_t { bytes })
+        Self(ffi::schnorr448_chaincode_t { bytes })
     }
 
     /// Constructs a chain code from a 32-byte slice.
@@ -261,7 +261,7 @@ fn validate_and_strip_path_prefix(path: &str) -> Result<Option<&str>> {
 /// Both the secret key and chain code are wiped via [`zeroize`] when dropped,
 /// compared in constant time, and redacted in [`fmt::Debug`].
 #[derive(Clone)]
-pub struct ExtendedSecretKey(pub(crate) ffi::decaf448_xprv_t);
+pub struct ExtendedSecretKey(pub(crate) ffi::schnorr448_xprv_t);
 
 /// Convenience type alias for [`ExtendedSecretKey`].
 pub type Xprv = ExtendedSecretKey;
@@ -271,11 +271,11 @@ impl ExtendedSecretKey {
     ///
     /// Returns [`Error::InvalidSeed`] if `seed` is shorter than [`MIN_SEED_LEN`].
     pub fn master_from_seed(seed: &[u8]) -> Result<Self> {
-        let mut out = ffi::decaf448_xprv_t {
+        let mut out = ffi::schnorr448_xprv_t {
             seckey: ffi::decaf448_seckey_t {
                 bytes: [0u8; SECRET_KEY_LEN],
             },
-            chain_code: ffi::decaf448_chaincode_t {
+            chain_code: ffi::schnorr448_chaincode_t {
                 bytes: [0u8; CHAIN_CODE_LEN],
             },
         };
@@ -284,10 +284,10 @@ impl ExtendedSecretKey {
         } else {
             seed.as_ptr()
         };
-        // SAFETY: `out` is a valid stack `decaf448_xprv_t`; `seed_ptr` is non-null
+        // SAFETY: `out` is a valid stack `schnorr448_xprv_t`; `seed_ptr` is non-null
         // and valid for `seed.len()` bytes.
-        let rc = unsafe { ffi::decaf448_bip32_master_from_seed(&mut out, seed_ptr, seed.len()) };
-        if rc != ffi::DECAF448_OK {
+        let rc = unsafe { ffi::schnorr448_bip32_master_from_seed(&mut out, seed_ptr, seed.len()) };
+        if rc != ffi::SCHNORR448_OK {
             zeroize(&mut out.seckey.bytes);
             zeroize(&mut out.chain_code.bytes);
             return Err(Error::from_proto_status(rc, false));
@@ -298,7 +298,7 @@ impl ExtendedSecretKey {
     /// Combines a validated [`SecretKey`] and [`ChainCode`] into an [`ExtendedSecretKey`].
     #[must_use]
     pub fn from_parts(seckey: SecretKey, chain_code: ChainCode) -> Self {
-        Self(ffi::decaf448_xprv_t {
+        Self(ffi::schnorr448_xprv_t {
             seckey: ffi::decaf448_seckey_t {
                 bytes: seckey.to_bytes(),
             },
@@ -383,17 +383,17 @@ impl ExtendedSecretKey {
     /// Derives a hardened or non-hardened child [`ExtendedSecretKey`] at `index`.
     pub fn derive_child(&self, index: impl Into<ChildIndex>) -> Result<Self> {
         let idx = index.into();
-        let mut out = ffi::decaf448_xprv_t {
+        let mut out = ffi::schnorr448_xprv_t {
             seckey: ffi::decaf448_seckey_t {
                 bytes: [0u8; SECRET_KEY_LEN],
             },
-            chain_code: ffi::decaf448_chaincode_t {
+            chain_code: ffi::schnorr448_chaincode_t {
                 bytes: [0u8; CHAIN_CODE_LEN],
             },
         };
-        // SAFETY: `self.0` is validated and `out` is a valid stack `decaf448_xprv_t`.
-        let rc = unsafe { ffi::decaf448_bip32_derive_xprv(&mut out, &self.0, idx.to_raw()) };
-        if rc != ffi::DECAF448_OK {
+        // SAFETY: `self.0` is validated and `out` is a valid stack `schnorr448_xprv_t`.
+        let rc = unsafe { ffi::schnorr448_bip32_derive_xprv(&mut out, &self.0, idx.to_raw()) };
+        if rc != ffi::SCHNORR448_OK {
             zeroize(&mut out.seckey.bytes);
             zeroize(&mut out.chain_code.bytes);
             return Err(Error::from_proto_status(rc, false));
@@ -450,7 +450,7 @@ impl Drop for ExtendedSecretKey {
         unsafe {
             ffi::decaf448_zeroize(
                 (&raw mut self.0).cast(),
-                core::mem::size_of::<ffi::decaf448_xprv_t>(),
+                core::mem::size_of::<ffi::schnorr448_xprv_t>(),
             );
         }
     }
@@ -499,7 +499,7 @@ impl FromStr for ExtendedSecretKey {
 
 /// Extended public key (`xpub`: 56-byte [`PublicKey`] + 32-byte [`ChainCode`] = 88 bytes).
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ExtendedPublicKey(pub(crate) ffi::decaf448_xpub_t);
+pub struct ExtendedPublicKey(pub(crate) ffi::schnorr448_xpub_t);
 
 /// Convenience type alias for [`ExtendedPublicKey`].
 pub type Xpub = ExtendedPublicKey;
@@ -509,24 +509,24 @@ impl ExtendedPublicKey {
     /// from `xprv`.
     #[must_use]
     pub fn from_extended_secret(xprv: &ExtendedSecretKey) -> Self {
-        let mut out = ffi::decaf448_xpub_t {
+        let mut out = ffi::schnorr448_xpub_t {
             pubkey: ffi::decaf448_pubkey_t {
                 bytes: [0u8; PUBLIC_KEY_LEN],
             },
-            chain_code: ffi::decaf448_chaincode_t {
+            chain_code: ffi::schnorr448_chaincode_t {
                 bytes: [0u8; CHAIN_CODE_LEN],
             },
         };
         // SAFETY: `xprv.0` has a validated canonical secret key; `out` is valid.
-        let rc = unsafe { ffi::decaf448_bip32_xpub_from_xprv(&mut out, &xprv.0) };
-        debug_assert_eq!(rc, ffi::DECAF448_OK);
+        let rc = unsafe { ffi::schnorr448_bip32_xpub_from_xprv(&mut out, &xprv.0) };
+        debug_assert_eq!(rc, ffi::SCHNORR448_OK);
         Self(out)
     }
 
     /// Combines a validated [`PublicKey`] and [`ChainCode`] into an [`ExtendedPublicKey`].
     #[must_use]
     pub const fn from_parts(pubkey: PublicKey, chain_code: ChainCode) -> Self {
-        Self(ffi::decaf448_xpub_t {
+        Self(ffi::schnorr448_xpub_t {
             pubkey: pubkey.0,
             chain_code: chain_code.0,
         })
@@ -584,20 +584,57 @@ impl ExtendedPublicKey {
     /// Returns [`Error::HardenedPublicDerivation`] if `index` is hardened (`>= 0x8000_0000`).
     pub fn derive_child(&self, index: impl Into<ChildIndex>) -> Result<Self> {
         let idx = index.into();
-        let mut out = ffi::decaf448_xpub_t {
+        let mut out = ffi::schnorr448_xpub_t {
             pubkey: ffi::decaf448_pubkey_t {
                 bytes: [0u8; PUBLIC_KEY_LEN],
             },
-            chain_code: ffi::decaf448_chaincode_t {
+            chain_code: ffi::schnorr448_chaincode_t {
                 bytes: [0u8; CHAIN_CODE_LEN],
             },
         };
-        // SAFETY: `self.0` is validated and `out` is a valid stack `decaf448_xpub_t`.
-        let rc = unsafe { ffi::decaf448_bip32_derive_xpub(&mut out, &self.0, idx.to_raw()) };
-        if rc != ffi::DECAF448_OK {
+        // SAFETY: `self.0` is validated and `out` is a valid stack `schnorr448_xpub_t`.
+        let rc = unsafe { ffi::schnorr448_bip32_derive_xpub(&mut out, &self.0, idx.to_raw()) };
+        if rc != ffi::SCHNORR448_OK {
             return Err(Error::from_proto_status(rc, true));
         }
         Ok(Self(out))
+    }
+
+    /// Derives a non-hardened child [`ExtendedPublicKey`] together with its intermediate
+    /// canonical additive [`Tweak`] scalar at `index`.
+    ///
+    /// The returned [`Tweak`] satisfies `self.public_key().tweak_add(&tweak)? == child.public_key()`
+    /// and can be supplied directly to [`crate::musig2::KeyAggContext::apply_tweak`] for
+    /// BIP-32 watch-only derivation over a MuSig2* aggregate public key.
+    ///
+    /// Returns [`Error::HardenedPublicDerivation`] if `index` is hardened (`>= 0x8000_0000`).
+    pub fn derive_child_with_tweak(&self, index: impl Into<ChildIndex>) -> Result<(Self, Tweak)> {
+        let idx = index.into();
+        let mut out_xpub = ffi::schnorr448_xpub_t {
+            pubkey: ffi::decaf448_pubkey_t {
+                bytes: [0u8; PUBLIC_KEY_LEN],
+            },
+            chain_code: ffi::schnorr448_chaincode_t {
+                bytes: [0u8; CHAIN_CODE_LEN],
+            },
+        };
+        let mut out_tweak = ffi::decaf448_tweak_t {
+            bytes: [0u8; TWEAK_LEN],
+        };
+        // SAFETY: `self.0` is validated and `out_xpub`/`out_tweak` are valid stack structs.
+        let rc = unsafe {
+            ffi::schnorr448_bip32_derive_xpub_tweak(
+                &mut out_xpub,
+                &mut out_tweak,
+                &self.0,
+                idx.to_raw(),
+            )
+        };
+        if rc != ffi::SCHNORR448_OK {
+            zeroize(&mut out_tweak.bytes);
+            return Err(Error::from_proto_status(rc, true));
+        }
+        Ok((Self(out_xpub), Tweak(out_tweak)))
     }
 
     /// Iteratively derives a descendant [`ExtendedPublicKey`] along an iterator of
@@ -728,4 +765,13 @@ pub fn derive_child_public(
     index: impl Into<ChildIndex>,
 ) -> Result<ExtendedPublicKey> {
     parent.derive_child(index)
+}
+
+/// Derives a non-hardened child [`ExtendedPublicKey`] and its intermediate additive
+/// [`Tweak`] scalar from `parent` at `index`.
+pub fn derive_child_public_with_tweak(
+    parent: &ExtendedPublicKey,
+    index: impl Into<ChildIndex>,
+) -> Result<(ExtendedPublicKey, Tweak)> {
+    parent.derive_child_with_tweak(index)
 }

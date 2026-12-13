@@ -57,6 +57,16 @@ pub const ExtendedPublicKey = struct {
     chain_code: ChainCode,
 };
 
+/// Result of non-hardened child public derivation pairing the derived extended
+/// public key (`xpub`) with its intermediate canonical additive `tweak` scalar.
+///
+/// The returned `tweak` satisfies `decaf448.tweakAddPublic(parent.pubkey, tweak) == xpub.pubkey`
+/// and can be supplied directly to MuSig2 aggregate key tweaking (`applyTweak`).
+pub const DerivedPublicChild = struct {
+    xpub: ExtendedPublicKey,
+    tweak: decaf448.Tweak,
+};
+
 /// Bit 31 mask distinguishing hardened child indices (`>= 0x8000_0000`) from
 /// non-hardened child indices (`< 0x8000_0000`).
 pub const HARDENED_BIT: u32 = 0x8000_0000;
@@ -140,15 +150,16 @@ pub fn deriveChildSecret(parent: ExtendedSecretKey, index: u32) Error!ExtendedSe
     };
 }
 
-/// Derives a non-hardened child extended public key from `parent` at `index`.
+/// Derives a non-hardened child extended public key together with its additive
+/// tweak scalar from `parent` at `index`.
 ///
 /// Uses the identical non-hardened transcript (`0x01 || parent.pubkey || be32(index)`)
 /// as `deriveChildSecret`, preserving byte-for-byte homomorphism with private
 /// derivation. Returns `error.HardenedPublicDerivation` if `index >= HARDENED_BIT`,
 /// `error.InvalidPublicKey` if `parent.pubkey` is non-canonical or the identity
 /// element, or `error.DerivationFailed` if `parent.pubkey + tweak * G == I`.
-/// Wipes `PRK`, `tweak`, and serialized tweak bytes via `defer` on all exit paths.
-pub fn deriveChildPublic(parent: ExtendedPublicKey, index: u32) Error!ExtendedPublicKey {
+/// Wipes `PRK`, `tweak`, and internal tweak scratch bytes via `defer` on all exit paths.
+pub fn deriveChildPublicWithTweak(parent: ExtendedPublicKey, index: u32) Error!DerivedPublicChild {
     if (index >= HARDENED_BIT) return error.HardenedPublicDerivation;
     decaf448.validatePublicKey(parent.pubkey) catch return error.InvalidPublicKey;
 
@@ -164,9 +175,22 @@ pub fn deriveChildPublic(parent: ExtendedPublicKey, index: u32) Error!ExtendedPu
     const child_pk = try applyTweakPublic(parent.pubkey, tweak);
     const child_cc = hash.hmacSha256(&prk, &.{ hash.tags.bip32_chain, &CHAIN_COUNTER });
     return .{
-        .pubkey = child_pk,
-        .chain_code = child_cc,
+        .xpub = .{
+            .pubkey = child_pk,
+            .chain_code = child_cc,
+        },
+        .tweak = tweak.toBytes(),
     };
+}
+
+/// Derives a non-hardened child extended public key from `parent` at `index`.
+///
+/// Delegates to `deriveChildPublicWithTweak` and wipes the discarded tweak scalar
+/// via `defer std.crypto.secureZero` before returning `xpub`.
+pub fn deriveChildPublic(parent: ExtendedPublicKey, index: u32) Error!ExtendedPublicKey {
+    var derived = try deriveChildPublicWithTweak(parent, index);
+    defer std.crypto.secureZero(u8, &derived.tweak);
+    return derived.xpub;
 }
 
 /// Adds canonical `tweak` to an already-validated secret key `sk` modulo `l`.
@@ -481,8 +505,94 @@ test "invalid parent public keys rejected in deriveChildPublic" {
         };
         try testing.expectError(error.InvalidPublicKey, deriveChildPublic(bad_xpub, 0));
         try testing.expectError(error.InvalidPublicKey, deriveChildPublic(bad_xpub, 7));
+        try testing.expectError(error.InvalidPublicKey, deriveChildPublicWithTweak(bad_xpub, 0));
+        try testing.expectError(error.InvalidPublicKey, deriveChildPublicWithTweak(bad_xpub, 7));
         // Hardened index check takes precedence over public key validation.
         try testing.expectError(error.HardenedPublicDerivation, deriveChildPublic(bad_xpub, HARDENED_BIT));
+        try testing.expectError(error.HardenedPublicDerivation, deriveChildPublicWithTweak(bad_xpub, HARDENED_BIT));
+    }
+}
+
+test "deriveChildPublicWithTweak matches deriveChildPublic and satisfies tweak homomorphism" {
+    const seed = fillPattern(64, 97, 13);
+    const master = try masterFromSeed(&seed);
+
+    // Derive a hardened account parent: m / 44' / 0' / 0'.
+    var account_xprv = master;
+    for ([_]u32{ HARDENED_BIT | 44, HARDENED_BIT | 0, HARDENED_BIT | 0 }) |idx| {
+        account_xprv = try deriveChildSecret(account_xprv, idx);
+    }
+    const account_xpub = try toExtendedPublic(account_xprv);
+
+    // Single-level checks across boundary and varied non-hardened indices.
+    const single_indices = [_]u32{ 0, 1, 7, 42, 0x0100_0000, HARDENED_BIT - 1 };
+    for (single_indices) |idx| {
+        const child_xpub = try deriveChildPublic(account_xpub, idx);
+        const derived = try deriveChildPublicWithTweak(account_xpub, idx);
+        const child_xprv = try deriveChildSecret(account_xprv, idx);
+
+        // Byte-for-byte identity with deriveChildPublic and private derivation.
+        try testing.expectEqual(child_xpub, derived.xpub);
+        try testing.expectEqual(try toExtendedPublic(child_xprv), derived.xpub);
+
+        // Returned tweak is canonical and matches exact BIP-32 non-hardened transcript.
+        const tweak_scalar = try decaf448.Scalar.fromBytesCanonical(derived.tweak);
+        var idx_be: [4]u8 = undefined;
+        std.mem.writeInt(u32, &idx_be, idx, .big);
+        const expected_prk = hash.hmacSha256(&account_xpub.chain_code, &.{ &.{0x01}, &account_xpub.pubkey, &idx_be });
+        const expected_tweak = hash.expandHmacToScalar(expected_prk, hash.tags.bip32_tweak);
+        try testing.expect(tweak_scalar.ctEql(expected_tweak));
+        try testing.expectEqual(expected_tweak.toBytes(), derived.tweak);
+
+        // Public and secret additive tweak homomorphism.
+        try testing.expectEqual(
+            derived.xpub.pubkey,
+            try decaf448.tweakAddPublic(account_xpub.pubkey, derived.tweak),
+        );
+        try testing.expectEqual(
+            child_xprv.seckey,
+            try decaf448.tweakAddSecret(account_xprv.seckey, derived.tweak),
+        );
+    }
+
+    // Multi-level non-hardened path: step-by-step and accumulated tweak homomorphism.
+    var cur_xprv = account_xprv;
+    var cur_xpub = account_xpub;
+    var stepped_pk = account_xpub.pubkey;
+    var acc_tweak = decaf448.Scalar.zero;
+
+    for ([_]u32{ 0, 7, 42, 1234 }) |idx| {
+        const next_xprv = try deriveChildSecret(cur_xprv, idx);
+        const next_xpub_plain = try deriveChildPublic(cur_xpub, idx);
+        const derived = try deriveChildPublicWithTweak(cur_xpub, idx);
+
+        try testing.expectEqual(next_xpub_plain, derived.xpub);
+        try testing.expectEqual(try toExtendedPublic(next_xprv), derived.xpub);
+
+        stepped_pk = try decaf448.tweakAddPublic(stepped_pk, derived.tweak);
+        try testing.expectEqual(derived.xpub.pubkey, stepped_pk);
+
+        const step_tweak = try decaf448.Scalar.fromBytesCanonical(derived.tweak);
+        acc_tweak = acc_tweak.add(step_tweak);
+        try testing.expectEqual(
+            derived.xpub.pubkey,
+            try decaf448.tweakAddPublic(account_xpub.pubkey, acc_tweak.toBytes()),
+        );
+        try testing.expectEqual(
+            next_xprv.seckey,
+            try decaf448.tweakAddSecret(account_xprv.seckey, acc_tweak.toBytes()),
+        );
+
+        cur_xprv = next_xprv;
+        cur_xpub = derived.xpub;
+    }
+
+    // Hardened indices must fail identically to deriveChildPublic.
+    for ([_]u32{ HARDENED_BIT, HARDENED_BIT | 1, 0xFFFF_FFFF }) |idx| {
+        try testing.expectError(
+            error.HardenedPublicDerivation,
+            deriveChildPublicWithTweak(account_xpub, idx),
+        );
     }
 }
 

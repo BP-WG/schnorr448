@@ -1,6 +1,7 @@
 //! Domain-separated SHA-256 transcript hashing, 112-byte uniform scalar
 //! expansion, and explicitly zeroizing HMAC-SHA256 primitives for Decaf448
-//! Schnorr signatures and BIP-32 hierarchical key derivation.
+//! Schnorr signatures, BIP-32 hierarchical key derivation, and MuSig2
+//! multi-signatures.
 //!
 //! Invariants:
 //! - Freestanding Zig: no libc, no heap allocator, bounded stack usage.
@@ -14,7 +15,7 @@ const std = @import("std");
 const decaf448 = @import("decaf448");
 const Sha256 = std.crypto.hash.sha2.Sha256;
 
-/// Centralized table of all Schnorr and BIP-32 domain-separation tags.
+/// Centralized table of all Schnorr, BIP-32, and MuSig2 domain-separation tags.
 pub const tags = struct {
     pub const schnorr_aux = "decaf448/schnorr/aux";
     pub const schnorr_nonce = "decaf448/schnorr/nonce";
@@ -22,6 +23,12 @@ pub const tags = struct {
     pub const bip32_master = "decaf448/bip32/master";
     pub const bip32_tweak = "decaf448/bip32/tweak";
     pub const bip32_chain = "decaf448/bip32/chain";
+    pub const musig_keyagg_list = "decaf448/musig2/keyagg-list";
+    pub const musig_keyagg_coeff = "decaf448/musig2/keyagg-coeff";
+    pub const musig_aux = "decaf448/musig2/aux";
+    pub const musig_nonce = "decaf448/musig2/nonce";
+    pub const musig_noncecoef = "decaf448/musig2/noncecoef";
+    pub const musig_det_nonce = "decaf448/musig2/deterministic-nonce";
 };
 
 /// Evaluates `SHA-256(tag)` at `comptime`.
@@ -160,9 +167,18 @@ const all_tags = .{
     tags.bip32_master,
     tags.bip32_tweak,
     tags.bip32_chain,
+    tags.musig_keyagg_list,
+    tags.musig_keyagg_coeff,
+    tags.musig_aux,
+    tags.musig_nonce,
+    tags.musig_noncecoef,
+    tags.musig_det_nonce,
 };
 
-test "all 6 domain tags are pairwise distinct and yield distinct hashes and scalars" {
+test "all 12 domain tags are pairwise distinct and yield distinct hashes and scalars" {
+    try testing.expectEqual(@as(usize, 12), @typeInfo(tags).@"struct".decl_names.len);
+    try testing.expectEqual(@typeInfo(tags).@"struct".decl_names.len, all_tags.len);
+
     const payload: []const []const u8 = &.{ "shared-input-chunk-0", "shared-input-chunk-1" };
     const prk: [32]u8 = @splat(0x42);
 
@@ -250,7 +266,14 @@ test "expandTaggedToScalar matches manual counter-mode 0..3 taggedSha256 + fromB
         &.{ "masked-sk", "pk-bytes", &long_chunk },
     };
 
-    inline for (.{ tags.schnorr_nonce, tags.schnorr_challenge }) |tag| {
+    inline for (.{
+        tags.schnorr_nonce,
+        tags.schnorr_challenge,
+        tags.musig_keyagg_coeff,
+        tags.musig_nonce,
+        tags.musig_noncecoef,
+        tags.musig_det_nonce,
+    }) |tag| {
         for (chunk_sets) |chunks| {
             var expected_buf: [128]u8 = undefined;
             for (0..4) |i| {
@@ -279,20 +302,22 @@ test "expandTagged56 matches manual counter-mode 0..1 taggedSha256" {
         &.{ &aux32, &long_chunk },
     };
 
-    for (chunk_sets) |chunks| {
-        var expected_buf: [64]u8 = undefined;
-        for (0..2) |i| {
-            const counter: u8 = @intCast(i);
-            var manual_chunks: [3][]const u8 = undefined;
-            for (chunks, 0..) |c, idx| manual_chunks[idx] = c;
-            manual_chunks[chunks.len] = &.{counter};
-            expected_buf[i * 32 ..][0..32].* = taggedSha256(
-                tags.schnorr_aux,
-                manual_chunks[0 .. chunks.len + 1],
-            );
+    inline for (.{ tags.schnorr_aux, tags.musig_aux }) |tag| {
+        for (chunk_sets) |chunks| {
+            var expected_buf: [64]u8 = undefined;
+            for (0..2) |i| {
+                const counter: u8 = @intCast(i);
+                var manual_chunks: [3][]const u8 = undefined;
+                for (chunks, 0..) |c, idx| manual_chunks[idx] = c;
+                manual_chunks[chunks.len] = &.{counter};
+                expected_buf[i * 32 ..][0..32].* = taggedSha256(
+                    tag,
+                    manual_chunks[0 .. chunks.len + 1],
+                );
+            }
+            const actual = expandTagged56(tag, chunks);
+            try testing.expectEqualSlices(u8, expected_buf[0..56], &actual);
         }
-        const actual = expandTagged56(tags.schnorr_aux, chunks);
-        try testing.expectEqualSlices(u8, expected_buf[0..56], &actual);
     }
 }
 

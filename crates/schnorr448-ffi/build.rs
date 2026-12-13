@@ -155,7 +155,7 @@ fn main() {
     println!("cargo:decaf448_include={}", decaf_include.display());
 
     let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
-    let proto_filename = static_lib_filename("decaf448_schnorr_bip32", &target_env);
+    let proto_filename = static_lib_filename("schnorr448", &target_env);
     let decaf_filename = static_lib_filename("decaf448", &target_env);
 
     // Path 1: Link prebuilt static archives if `SCHNORR448_LIB_DIR` is provided.
@@ -187,7 +187,7 @@ fn main() {
         if decaf_dir != proto_dir {
             println!("cargo:rustc-link-search=native={}", decaf_dir.display());
         }
-        println!("cargo:rustc-link-lib=static=decaf448_schnorr_bip32");
+        println!("cargo:rustc-link-lib=static=schnorr448");
         println!("cargo:rustc-link-lib=static=decaf448");
         return;
     }
@@ -271,6 +271,6 @@ fn main() {
 
     println!("cargo:lib_dir={}", out_dir.display());
     println!("cargo:rustc-link-search=native={}", out_dir.display());
-    println!("cargo:rustc-link-lib=static=decaf448_schnorr_bip32");
+    println!("cargo:rustc-link-lib=static=schnorr448");
     println!("cargo:rustc-link-lib=static=decaf448");
 }

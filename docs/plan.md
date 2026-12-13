@@ -18,7 +18,7 @@
 
 ### Overview & Goals
 
-Build a minimal, human-auditable, native Zig 0.17.1 protocol library implementing **hedged deterministic SHA-256 Schnorr signatures** and **HMAC-SHA256 BIP-32-like hierarchical key derivation** on top of the `decaf448.zig` core math library, exposing both a clean Zig module and a freestanding static C library (`libdecaf448_schnorr_bip32.a` + `include/decaf448_schnorr_bip32.h`).
+Build a minimal, human-auditable, native Zig 0.17.1 protocol library implementing **hedged deterministic SHA-256 Schnorr signatures** and **HMAC-SHA256 BIP-32-like hierarchical key derivation** on top of the `decaf448.zig` core math library, exposing both a clean Zig module and a freestanding static C library (`libschnorr448.a` + `include/schnorr448.h`).
 
 All finite-field, scalar, Edwards448, RFC 9496 group encoding, key validation, and homomorphic additive-tweak math is delegated to `decaf448.zig`, keeping this repository small, protocol-focused, and easy to audit end-to-end by eye.
 
@@ -29,7 +29,7 @@ All finite-field, scalar, Edwards448, RFC 9496 group encoding, key validation, a
 - **SHA-256 Transcript & KDF Layer (`src/hash.zig`)**: Centralized domain-separation tags, BIP-340-style comptime-prehashed tagged SHA-256, 112-byte counter-mode uniform scalar expansion via `decaf448.Scalar.fromBytesWide`, and explicitly zeroizing HMAC-SHA256 helpers.
 - **Schnorr Signatures (SHA-256, `src/schnorr.zig`)**: Hedged deterministic Schnorr signing and strict non-malleable verification over fixed 32-byte message digests, producing 112-byte `(R || s)` signatures.
 - **BIP-32-like Key Derivation (HMAC-SHA256, `src/bip32.zig`)**: Extended-key (`xprv`/`xpub`) master generation from seed, extended public key extraction (`toExtendedPublic`), and hardened/non-hardened child derivation layered on top of `decaf448.tweakAddSecret` and `decaf448.tweakAddPublic`.
-- **C ABI & Header**: Freestanding C99/C11 header (`include/decaf448_schnorr_bip32.h`, including `"decaf448.h"`) with typed byte-wrapper structs and non-overlapping status codes; static library artifact (`libdecaf448_schnorr_bip32.a`) that links cleanly alongside `libdecaf448.a` without duplicate symbols.
+- **C ABI & Header**: Freestanding C99/C11 header (`include/schnorr448.h`, including `"decaf448.h"`) with typed byte-wrapper structs and non-overlapping status codes; static library artifact (`libschnorr448.a`) that links cleanly alongside `libdecaf448.a` without duplicate symbols.
 - **Build & Embedded Verification**: Zig package depending on `decaf448.zig` via `build.zig.zon`, unit/integration tests, dual-library C ABI `@cImport` verification tests, and freestanding 32-bit MCU cross-compilation check.
 
 #### Out of Scope
@@ -42,10 +42,10 @@ All finite-field, scalar, Edwards448, RFC 9496 group encoding, key validation, a
 
 ### User Stories
 
-- **As a firmware developer**, I want to link `libdecaf448.a` and `libdecaf448_schnorr_bip32.a` on a 32-bit bare-metal microcontroller without `libc` or `malloc` so that I can derive BIP-32 keys and sign/verify 32-byte digests with bounded stack usage.
+- **As a firmware developer**, I want to link `libdecaf448.a` and `libschnorr448.a` on a 32-bit bare-metal microcontroller without `libc` or `malloc` so that I can derive BIP-32 keys and sign/verify 32-byte digests with bounded stack usage.
 - **As a security auditor**, I want all SHA-256 domain tags, 256-to-446-bit nonce/tweak expansions, Schnorr transcripts, and BIP-32 HMAC derivations isolated in three small, single-purpose Zig files completely separate from low-level field and curve math.
 - **As a wallet / protocol engineer**, I want HMAC-SHA256 BIP-32-style derivation (`xprv`/`xpub`) and hedged deterministic Schnorr signatures over Decaf448's prime-order group so that watch-only public derivation matches private derivation without cofactor or y-parity edge cases.
-- **As a C/FFI consumer**, I want typed C structs (`decaf448_sig_t`, `decaf448_digest_t`, `decaf448_aux_rand_t`, `decaf448_chaincode_t`, `decaf448_xprv_t`, `decaf448_xpub_t`) that reuse `decaf448_seckey_t` and `decaf448_pubkey_t` directly from `decaf448.h` with zero casting.
+- **As a C/FFI consumer**, I want typed C structs (`schnorr448_sig_t`, `schnorr448_digest_t`, `schnorr448_aux_rand_t`, `schnorr448_chaincode_t`, `schnorr448_xprv_t`, `schnorr448_xpub_t`) that reuse `decaf448_seckey_t` and `decaf448_pubkey_t` directly from `decaf448.h` with zero casting.
 
 ### Functional Requirements
 
@@ -65,8 +65,8 @@ All finite-field, scalar, Edwards448, RFC 9496 group encoding, key validation, a
    - For any non-hardened `index`, `toExtendedPublic(deriveChildSecret(xprv, index))` MUST equal `deriveChildPublic(toExtendedPublic(xprv), index)` byte-for-byte (both `pubkey` and `chain_code`).
 5. **C API Ergonomics & Link Compatibility**:
    - Header `#include "decaf448.h"` to share key structs and common status codes (`DECAF448_OK`, `DECAF448_ERR_NULL_PTR`, `DECAF448_ERR_INVALID_KEY`), defining protocol-specific negative status codes in a non-overlapping range (`-100 .. -104`).
-   - Every C function validates non-null pointers (except nullable `aux_rand`), returns `0` (`DECAF448_OK`) on success or a negative error code on failure, and supports in-place output/input pointer aliasing (`out == in`).
-   - Exports ONLY Schnorr and BIP-32 C symbols so `libdecaf448_schnorr_bip32.a` links cleanly alongside `libdecaf448.a` with zero symbol collisions.
+   - Every C function validates non-null pointers (except nullable `aux_rand`), returns `0` (`SCHNORR448_OK`) on success or a negative error code on failure, and supports in-place output/input pointer aliasing (`out == in`).
+   - Exports ONLY Schnorr and BIP-32 C symbols so `libschnorr448.a` links cleanly alongside `libdecaf448.a` with zero symbol collisions.
 
 ### Non-Functional Requirements
 
@@ -95,7 +95,7 @@ This library lives in a dedicated Zig `0.17.1` repository that depends on `decaf
 2. **Dedicated Hash Layer (`src/hash.zig`)**: Centralize all SHA-256 domain-separation tags, BIP-340-style tagged hashing, 112-byte uniform scalar expansion, and zeroizing HMAC-SHA256 helpers in one module. *Rationale*: Allows auditing domain separation, 256-to-446-bit reduction, and secret state wiping in one place.
 3. **112-Byte Uniform SHA-256 Scalar Expansion**: Expand SHA-256 / HMAC-SHA256 via 4 counter-mode blocks (truncated to 112 bytes, matching RFC 9496 §5.4 wide scalar width) and reduce via `decaf448.Scalar.fromBytesWide`. *Rationale*: Statistical bias is $< 2^{-448}$, preventing biased-nonce lattice key-recovery attacks that would break a raw 256-bit nonce in a 446-bit group.
 4. **Hedged Deterministic Nonces**: Mask the private key with `expandTagged56("decaf448/schnorr/aux", aux_rand orelse zero32)` along an identical branchless path whether `aux_rand` is supplied or null. *Rationale*: Resists both broken/absent RNGs on embedded hardware and fault/power side-channel attacks when auxiliary entropy is available.
-5. **Composable Typed C Header (`include/decaf448_schnorr_bip32.h`)**: `#include "decaf448.h"` to share `decaf448_seckey_t`, `decaf448_pubkey_t`, and common status codes, exporting only Schnorr and BIP-32 symbols from `src/c_api.zig`. *Rationale*: C callers can link `libdecaf448.a` and `libdecaf448_schnorr_bip32.a` together with zero duplicate symbol errors and full compile-time type safety.
+5. **Composable Typed C Header (`include/schnorr448.h`)**: `#include "decaf448.h"` to share `decaf448_seckey_t`, `decaf448_pubkey_t`, and common status codes, exporting only protocol `schnorr448_*` symbols from `src/c_api.zig`. *Rationale*: C callers can link `libdecaf448.a` and `libschnorr448.a` together with zero duplicate symbol errors and full compile-time type safety.
 
 ### Proposed Changes
 
@@ -143,15 +143,15 @@ This library lives in a dedicated Zig `0.17.1` repository that depends on `decaf
   - Validates `parent.pubkey` via `decaf448.validatePublicKey`, computes the identical non-hardened `PRK = hmacSha256(parent.chain_code, 0x01 || parent.pubkey || be32(index))`, expands `tweak` and `child_cc`, and computes `child_pk = decaf448.tweakAddPublic(parent.pubkey, tweak.toBytes())` (mapping identity cancellation to `Error.DerivationFailed`).
 - All secret intermediates (`PRK`, `tweak`, `tweak_bytes`, `HmacSha256` states) are wiped via `defer std.crypto.secureZero` / `Scalar.zeroize`.
 
-#### 4. Public Zig Root, C ABI, Build Artifacts & Freestanding Setup (`src/root.zig`, `src/c_api.zig`, `include/decaf448_schnorr_bip32.h`, `build.zig`, `build.zig.zon`)
+#### 4. Public Zig Root, C ABI, Build Artifacts & Freestanding Setup (`src/root.zig`, `src/c_api.zig`, `include/schnorr448.h`, `build.zig`, `build.zig.zon`)
 
 - `src/root.zig` re-exports `decaf448`, `Error`, `SecretKey`, `PublicKey`, `Signature`, `Digest`, `AuxRand`, `ChainCode`, `ExtendedSecretKey`, `ExtendedPublicKey`, `HARDENED_BIT`, and all Schnorr/BIP-32 functions (with zero `export fn` symbols).
 - `src/c_api.zig` bridges all 6 exported C functions with null-pointer checks (permitting `aux_rand == NULL`), `comptime` layout assertions (`@sizeOf`/`@offsetOf`), local stack output staging (`out == in` safe), and secret temporary zeroization.
 - `build.zig` configures:
-  - Exposed Zig module `decaf448_schnorr_bip32` (`src/root.zig`), importing `decaf448_dep.module("decaf448")`.
-  - Static C library `libdecaf448_schnorr_bip32.a` via `b.addLibrary(.{ .linkage = .static, .name = "decaf448_schnorr_bip32", .root_module = ... })` rooted at `src/c_api.zig` with `.link_libc = false` and installed header `include/decaf448_schnorr_bip32.h`.
-  - `test` step running Zig unit/integration tests plus dual-library `@cImport` tests including both `decaf448.h` and `decaf448_schnorr_bip32.h` and linking both `libdecaf448.a` and `libdecaf448_schnorr_bip32.a`.
-  - `check-embedded` step cross-compiling `libdecaf448_schnorr_bip32.a` for `thumb-freestanding-none` (ARM Cortex-M4) with `.link_libc = false`.
+  - Exposed Zig module `schnorr448` (`src/root.zig`), importing `decaf448_dep.module("decaf448")`.
+  - Static C library `libschnorr448.a` via `b.addLibrary(.{ .linkage = .static, .name = "schnorr448", .root_module = ... })` rooted at `src/c_api.zig` with `.link_libc = false` and installed header `include/schnorr448.h`.
+  - `test` step running Zig unit/integration tests plus dual-library `@cImport` tests including both `decaf448.h` and `schnorr448.h` and linking both `libdecaf448.a` and `libschnorr448.a`.
+  - `check-embedded` step cross-compiling `libschnorr448.a` for `thumb-freestanding-none` (ARM Cortex-M4) with `.link_libc = false`.
 
 ### Data Models / Contracts
 
@@ -191,94 +191,97 @@ pub fn deriveChildSecret(parent: ExtendedSecretKey, index: u32) Error!ExtendedSe
 pub fn deriveChildPublic(parent: ExtendedPublicKey, index: u32) Error!ExtendedPublicKey;
 ```
 
-#### C Header Contract (`include/decaf448_schnorr_bip32.h`)
+#### C Header Contract (`include/schnorr448.h`)
 
-Includes standard header guards (`DECAF448_SCHNORR_BIP32_H`) and `extern "C"` wrappers for C++ compatibility.
+Includes standard header guards (`SCHNORR448_H`) and `extern "C"` wrappers for C++ compatibility.
 
 ```c
 #include <stddef.h>
 #include <stdint.h>
 #include "decaf448.h"
 
-#define DECAF448_SIG_LEN        112u
-#define DECAF448_DIGEST_LEN      32u
-#define DECAF448_AUX_RAND_LEN    32u
-#define DECAF448_CHAINCODE_LEN   32u
-#define DECAF448_HARDENED_BIT    0x80000000u
+#define SCHNORR448_SIG_LEN        112u
+#define SCHNORR448_DIGEST_LEN      32u
+#define SCHNORR448_AUX_RAND_LEN    32u
+#define SCHNORR448_CHAINCODE_LEN   32u
+#define SCHNORR448_HARDENED_BIT    0x80000000u
 
-/* Protocol-specific status codes (non-overlapping with decaf448_status_t).
- * Functions also return DECAF448_OK, DECAF448_ERR_NULL_PTR, and
- * DECAF448_ERR_INVALID_KEY from decaf448.h. */
+/* Protocol status codes aliasing shared core codes from decaf448.h plus
+ * non-overlapping protocol codes (-100 .. -104). */
 typedef enum {
-    DECAF448_ERR_INVALID_SIG   = -100,
-    DECAF448_ERR_VERIFY_FAILED = -101,
-    DECAF448_ERR_INVALID_SEED  = -102,
-    DECAF448_ERR_HARDENED_PUB  = -103,
-    DECAF448_ERR_DERIVATION    = -104
-} decaf448_proto_status_t;
+    SCHNORR448_OK                = DECAF448_OK,
+    SCHNORR448_ERR_NULL_PTR      = DECAF448_ERR_NULL_PTR,
+    SCHNORR448_ERR_INVALID_KEY   = DECAF448_ERR_INVALID_KEY,
+    SCHNORR448_ERR_INVALID_TWEAK = DECAF448_ERR_INVALID_TWEAK,
+    SCHNORR448_ERR_INVALID_SIG   = -100,
+    SCHNORR448_ERR_VERIFY_FAILED = -101,
+    SCHNORR448_ERR_INVALID_SEED  = -102,
+    SCHNORR448_ERR_HARDENED_PUB  = -103,
+    SCHNORR448_ERR_DERIVATION    = -104
+} schnorr448_status_t;
 
-typedef struct { uint8_t bytes[112]; } decaf448_sig_t;
-typedef struct { uint8_t bytes[32];  } decaf448_digest_t;
-typedef struct { uint8_t bytes[32];  } decaf448_aux_rand_t;
-typedef struct { uint8_t bytes[32];  } decaf448_chaincode_t;
+typedef struct { uint8_t bytes[112]; } schnorr448_sig_t;
+typedef struct { uint8_t bytes[32];  } schnorr448_digest_t;
+typedef struct { uint8_t bytes[32];  } schnorr448_aux_rand_t;
+typedef struct { uint8_t bytes[32];  } schnorr448_chaincode_t;
 
 typedef struct {
-    decaf448_seckey_t    seckey;
-    decaf448_chaincode_t chain_code;
-} decaf448_xprv_t;
+    decaf448_seckey_t      seckey;
+    schnorr448_chaincode_t chain_code;
+} schnorr448_xprv_t;
 
 typedef struct {
-    decaf448_pubkey_t    pubkey;
-    decaf448_chaincode_t chain_code;
-} decaf448_xpub_t;
+    decaf448_pubkey_t      pubkey;
+    schnorr448_chaincode_t chain_code;
+} schnorr448_xpub_t;
 
-int decaf448_schnorr_sign(
-    decaf448_sig_t *out_sig,
+int schnorr448_sign(
+    schnorr448_sig_t *out_sig,
     const decaf448_seckey_t *sk,
-    const decaf448_digest_t *digest,
-    const decaf448_aux_rand_t *aux_rand /* nullable */
+    const schnorr448_digest_t *digest,
+    const schnorr448_aux_rand_t *aux_rand /* nullable */
 );
-int decaf448_schnorr_verify(
+int schnorr448_verify(
     const decaf448_pubkey_t *pk,
-    const decaf448_digest_t *digest,
-    const decaf448_sig_t *sig
+    const schnorr448_digest_t *digest,
+    const schnorr448_sig_t *sig
 );
 
-int decaf448_bip32_master_from_seed(
-    decaf448_xprv_t *out_xprv,
+int schnorr448_bip32_master_from_seed(
+    schnorr448_xprv_t *out_xprv,
     const uint8_t *seed,
     size_t seed_len
 );
-int decaf448_bip32_xpub_from_xprv(
-    decaf448_xpub_t *out_xpub,
-    const decaf448_xprv_t *xprv
+int schnorr448_bip32_xpub_from_xprv(
+    schnorr448_xpub_t *out_xpub,
+    const schnorr448_xprv_t *xprv
 );
-int decaf448_bip32_derive_xprv(
-    decaf448_xprv_t *out_child,
-    const decaf448_xprv_t *parent,
+int schnorr448_bip32_derive_xprv(
+    schnorr448_xprv_t *out_child,
+    const schnorr448_xprv_t *parent,
     uint32_t index
 );
-int decaf448_bip32_derive_xpub(
-    decaf448_xpub_t *out_child,
-    const decaf448_xpub_t *parent,
+int schnorr448_bip32_derive_xpub(
+    schnorr448_xpub_t *out_child,
+    const schnorr448_xpub_t *parent,
     uint32_t index
 );
 ```
 
 ### File Structure
 
-- `build.zig` — **added**: configure Zig module, static C library (`libdecaf448_schnorr_bip32.a`), header install, dual-library test suite, and freestanding embedded check.
+- `build.zig` — **added**: configure Zig module, static C library (`libschnorr448.a`), header install, dual-library test suite, and freestanding embedded check.
 - `build.zig.zon` — **added**: declare `decaf448` package dependency and include `"include"` in `.paths`.
 - `src/hash.zig` — **added**: domain tags, comptime-prehashed tagged SHA-256, 112-byte uniform scalar expansion, and zeroizing HMAC-SHA256 helpers.
 - `src/schnorr.zig` — **added**: hedged deterministic Schnorr sign/verify over 32-byte digests.
 - `src/bip32.zig` — **added**: HMAC-SHA256 BIP-32-style `xprv`/`xpub` master and child derivation layered on `decaf448` additive tweaking.
 - `src/root.zig` — **added**: public Zig API re-exports (no C exports) and end-to-end tests.
 - `src/c_api.zig` — **added**: `callconv(.c)` exported symbols, struct layout assertions, and null/aliasing guards.
-- `include/decaf448_schnorr_bip32.h` — **added**: freestanding C99/C11 protocol header including `"decaf448.h"`.
+- `include/schnorr448.h` — **added**: freestanding C99/C11 protocol header including `"decaf448.h"`.
 
 ### Architecture Diagram
 
-This library sits strictly on top of the `decaf448` Zig module (and composes its C header on top of `decaf448.h`). All SHA-256 / HMAC-SHA256 domain separation and 446-bit uniform expansion lives in `hash.zig`, consumed by `schnorr.zig` and `bip32.zig`, re-exported by `root.zig`, and exposed via a zero-allocation C ABI layer (`c_api.zig`, `include/decaf448_schnorr_bip32.h`).
+This library sits strictly on top of the `decaf448` Zig module (and composes its C header on top of `decaf448.h`). All SHA-256 / HMAC-SHA256 domain separation and 446-bit uniform expansion lives in `hash.zig`, consumed by `schnorr.zig` and `bip32.zig`, re-exported by `root.zig`, and exposed via a zero-allocation C ABI layer (`c_api.zig`, `include/schnorr448.h`).
 
 ```mermaid
 graph LR
@@ -290,7 +293,7 @@ graph LR
   P --> R[root.zig]
   B --> R
   R --> C[c_api.zig]
-  C --> I[decaf448_schnorr_bip32.h]
+  C --> I[schnorr448.h]
   IH[decaf448.h] --> I
 ```
 
@@ -310,9 +313,9 @@ graph LR
 
 All verification runs automatically via Zig's build runner without external dependencies beyond `decaf448.zig`:
 
-1. `zig build test` — executes unit tests across `hash.zig`, `schnorr.zig`, `bip32.zig`, `root.zig`, and `c_api.zig` (including dual-library `@cImport` ABI tests importing `decaf448.h` + `decaf448_schnorr_bip32.h` and linking both `libdecaf448.a` and `libdecaf448_schnorr_bip32.a`) in both `Debug` and `ReleaseSafe`/`ReleaseFast` optimization modes.
-2. `zig build` — produces `zig-out/lib/libdecaf448_schnorr_bip32.a` and `zig-out/include/decaf448_schnorr_bip32.h`.
-3. `zig build check-embedded` — cross-compiles `libdecaf448_schnorr_bip32.a` for `thumb-freestanding-none` (Cortex-M4, `.link_libc = false`) and verifies zero undefined libc/OS/allocator symbols.
+1. `zig build test` — executes unit tests across `hash.zig`, `schnorr.zig`, `bip32.zig`, `root.zig`, and `c_api.zig` (including dual-library `@cImport` ABI tests importing `decaf448.h` + `schnorr448.h` and linking both `libdecaf448.a` and `libschnorr448.a`) in both `Debug` and `ReleaseSafe`/`ReleaseFast` optimization modes.
+2. `zig build` — produces `zig-out/lib/libschnorr448.a` and `zig-out/include/schnorr448.h`.
+3. `zig build check-embedded` — cross-compiles `libschnorr448.a` for `thumb-freestanding-none` (Cortex-M4, `.link_libc = false`) and verifies zero undefined libc/OS/allocator symbols.
 
 ### Key Scenarios
 
@@ -326,7 +329,7 @@ All verification runs automatically via Zig's build runner without external depe
   - Multi-level BIP-32 paths combining hardened and non-hardened segments: `toExtendedPublic(deriveChildSecret(xprv, i)) == deriveChildPublic(toExtendedPublic(xprv), i)` for every non-hardened `i`, matching both `pubkey` and `chain_code` byte-for-byte.
   - Derived child secret keys sign messages that verify under the corresponding publicly derived `xpub.pubkey`.
 - **Dual-Library C API & Header Parity**:
-  - Import both `decaf448.h` and `decaf448_schnorr_bip32.h` via `@cImport` in a Zig test linking both static archives to confirm zero duplicate symbols, exact struct sizes (`112`, `32`, `88`), field offsets, non-overlapping status codes, and full seed -> master -> derive -> sign -> verify -> zeroize workflows.
+  - Import both `decaf448.h` and `schnorr448.h` via `@cImport` in a Zig test linking both static archives to confirm zero duplicate symbols, exact struct sizes (`112`, `32`, `88`), field offsets, non-overlapping status codes, and full seed -> master -> derive -> sign -> verify -> zeroize workflows.
 
 ### Edge Cases
 
@@ -337,12 +340,12 @@ All verification runs automatically via Zig's build runner without external depe
   - Flipping any single bit in `pk`, `digest`, `R`, or `s` causes `verify` to fail.
   - Replacing `s` with `s + l` (non-canonical) or negating `s` causes `verify` to fail.
 - **BIP-32 Boundaries**:
-  - Seed shorter than 16 bytes rejected by `masterFromSeed` (`InvalidSeed` / `DECAF448_ERR_INVALID_SEED`).
-  - Hardened index (`0x80000000`, `0xFFFFFFFF`) succeeds in `deriveChildSecret` and returns `HardenedPublicDerivation` (`DECAF448_ERR_HARDENED_PUB`) in `deriveChildPublic`.
-  - Zero-key / identity cancellation during child tweaking maps cleanly to `DerivationFailed` (`DECAF448_ERR_DERIVATION`).
+  - Seed shorter than 16 bytes rejected by `masterFromSeed` (`InvalidSeed` / `SCHNORR448_ERR_INVALID_SEED`).
+  - Hardened index (`0x80000000`, `0xFFFFFFFF`) succeeds in `deriveChildSecret` and returns `HardenedPublicDerivation` (`SCHNORR448_ERR_HARDENED_PUB`) in `deriveChildPublic`.
+  - Zero-key / identity cancellation during child tweaking maps cleanly to `DerivationFailed` (`SCHNORR448_ERR_DERIVATION`).
 - **C Pointer Safety**:
-  - `NULL` passed for any required pointer returns `DECAF448_ERR_NULL_PTR`; `NULL` for `aux_rand` succeeds.
-  - In-place pointer aliasing (`out_child == parent`) in `decaf448_bip32_derive_xprv` and `decaf448_bip32_derive_xpub` matches non-aliased results byte-for-byte.
+  - `NULL` passed for any required pointer returns `SCHNORR448_ERR_NULL_PTR`; `NULL` for `aux_rand` succeeds.
+  - In-place pointer aliasing (`out_child == parent`) in `schnorr448_bip32_derive_xprv` and `schnorr448_bip32_derive_xpub` matches non-aliased results byte-for-byte.
 - **Constant-Time Taint Checks**:
   - Wrap secret inputs (`sk`, `seed`, `parent.seckey`) in `std.crypto.timing_safe.classify` / `declassify` inside dedicated tests for `sign`, `masterFromSeed`, and `deriveChildSecret` so Valgrind/ctgrind verification is built into the test suite.
 
@@ -372,8 +375,8 @@ Native Zig APIs for hedged deterministic SHA-256 Schnorr signatures and HMAC-SHA
 
 ### Milestone 3: Expose typed C ABI, header, dual-library tests, and freestanding embedded build
 
-The static library `libdecaf448_schnorr_bip32.a` and typed C header `include/decaf448_schnorr_bip32.h` build without libc or allocator, link cleanly alongside `libdecaf448.a`, pass C ABI integration tests, and cross-compile cleanly for 32-bit freestanding embedded targets.
+The static library `libschnorr448.a` and typed C header `include/schnorr448.h` build without libc or allocator, link cleanly alongside `libdecaf448.a`, pass C ABI integration tests, and cross-compile cleanly for 32-bit freestanding embedded targets.
 
-- [ ] Create `include/decaf448_schnorr_bip32.h` (freestanding C99/C11 + `extern "C"`, `<stddef.h>`, `<stdint.h>`, and `"decaf448.h"` only) declaring typed byte-wrapper structs, non-overlapping `decaf448_proto_status_t`, documentation comments, and all 6 exported C functions.
+- [ ] Create `include/schnorr448.h` (freestanding C99/C11 + `extern "C"`, `<stddef.h>`, `<stdint.h>`, and `"decaf448.h"` only) declaring typed byte-wrapper structs, non-overlapping `schnorr448_status_t`, documentation comments, and all 6 exported C functions.
 - [ ] Create `src/c_api.zig` implementing `export fn ... callconv(.c)` wrappers with `comptime` struct size/layout assertions, null-pointer guards (permitting `aux_rand == NULL`), aliasing-safe stack temporaries (`out == in` support), status-code mapping, and secret temporary zeroization.
-- [ ] Finalize `build.zig` to expose the `decaf448_schnorr_bip32` Zig module, install `libdecaf448_schnorr_bip32.a` (`b.addLibrary` with `.linkage = .static`, `.link_libc = false`, rooted at `src/c_api.zig`) and `include/decaf448_schnorr_bip32.h`, add a `test` step including dual-library `@cImport` ABI verification tests, and add a `check-embedded` step compiling `libdecaf448_schnorr_bip32.a` for `thumb-freestanding-none` (Cortex-M4) with zero libc.
+- [ ] Finalize `build.zig` to expose the `schnorr448` Zig module, install `libschnorr448.a` (`b.addLibrary` with `.linkage = .static`, `.link_libc = false`, rooted at `src/c_api.zig`) and `include/schnorr448.h`, add a `test` step including dual-library `@cImport` ABI verification tests, and add a `check-embedded` step compiling `libschnorr448.a` for `thumb-freestanding-none` (Cortex-M4) with zero libc.

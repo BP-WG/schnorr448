@@ -1,13 +1,13 @@
 [package]
 name = "schnorr448-ffi"
-description = "Raw Rust FFI bindings for libdecaf448_schnorr_bip32 and libdecaf448."
+description = "Raw Rust FFI bindings for libschnorr448 and libdecaf448."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-links = "decaf448_schnorr_bip32"
+links = "schnorr448"
 
 [lib]
 name = "schnorr448_ffi"

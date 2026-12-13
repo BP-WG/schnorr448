@@ -12,8 +12,8 @@ pub fn build(b: *std.Build) void {
     const decaf448_lib = decaf448_dep.artifact("decaf448");
 
     // Public pure-Zig module (no exported C symbols, safe for downstream Zig
-    // packages that also link libdecaf448.a / libdecaf448_schnorr_bip32.a).
-    const mod = b.addModule("decaf448_schnorr_bip32", .{
+    // packages that also link libdecaf448.a / libschnorr448.a).
+    const mod = b.addModule("schnorr448", .{
         .root_source_file = b.path("src/root.zig"),
         .target = target,
         .optimize = optimize,
@@ -22,9 +22,9 @@ pub fn build(b: *std.Build) void {
         },
     });
 
-    // Static C library artifact (`libdecaf448_schnorr_bip32.a`) rooted at
-    // `src/c_api.zig` with zero libc dependency, exporting ONLY Schnorr and
-    // BIP-32 symbols so it links cleanly alongside `libdecaf448.a`.
+    // Static C library artifact (`libschnorr448.a`) rooted at
+    // `src/c_api.zig` with zero libc dependency, exporting ONLY Schnorr,
+    // BIP-32, and MuSig2 symbols so it links cleanly alongside `libdecaf448.a`.
     const c_api_mod = b.createModule(.{
         .root_source_file = b.path("src/c_api.zig"),
         .target = target,
@@ -37,16 +37,16 @@ pub fn build(b: *std.Build) void {
 
     const lib = b.addLibrary(.{
         .linkage = .static,
-        .name = "decaf448_schnorr_bip32",
+        .name = "schnorr448",
         .root_module = c_api_mod,
     });
     lib.installHeader(
-        b.path("include/decaf448_schnorr_bip32.h"),
-        "decaf448_schnorr_bip32.h",
+        b.path("include/schnorr448.h"),
+        "schnorr448.h",
     );
     b.installArtifact(lib);
 
-    // Pure-Zig unit and integration test suite (hash, schnorr, bip32, root).
+    // Pure-Zig unit and integration test suite (hash, schnorr, bip32, musig2, root).
     const mod_tests = b.addTest(.{
         .root_module = mod,
     });
@@ -55,7 +55,7 @@ pub fn build(b: *std.Build) void {
     // Translate the freestanding C header (which includes "decaf448.h") for
     // C ABI parity and dual-library integration tests.
     const translate_c = b.addTranslateC(.{
-        .root_source_file = b.path("include/decaf448_schnorr_bip32.h"),
+        .root_source_file = b.path("include/schnorr448.h"),
         .target = target,
         .optimize = optimize,
         .link_libc = false,
@@ -82,8 +82,8 @@ pub fn build(b: *std.Build) void {
     const run_c_api_tests = b.addRunArtifact(c_api_tests);
 
     // Dual-library static-archive link test: consumes ONLY the translated C
-    // headers (`decaf448.h` + `decaf448_schnorr_bip32.h`) and links BOTH
-    // `libdecaf448.a` and `libdecaf448_schnorr_bip32.a` to prove zero duplicate
+    // headers (`decaf448.h` + `schnorr448.h`) and links BOTH
+    // `libdecaf448.a` and `libschnorr448.a` to prove zero duplicate
     // symbol collisions and full cross-library C ABI interoperability.
     const dual_lib_files = b.addWriteFiles();
     const dual_lib_src = dual_lib_files.add("dual_lib_c_abi_test.zig",
@@ -91,47 +91,47 @@ pub fn build(b: *std.Build) void {
         \\const testing = std.testing;
         \\const c = @import("c_header");
         \\
-        \\test "dual-library static link: libdecaf448.a + libdecaf448_schnorr_bip32.a end-to-end" {
+        \\test "dual-library static link: libdecaf448.a + libschnorr448.a end-to-end" {
         \\    const seed = "decaf448-dual-library-c-abi-seed-0123456789";
-        \\    var master: c.decaf448_xprv_t = undefined;
-        \\    defer c.decaf448_zeroize(&master, @sizeOf(c.decaf448_xprv_t));
+        \\    var master: c.schnorr448_xprv_t = undefined;
+        \\    defer c.decaf448_zeroize(&master, @sizeOf(c.schnorr448_xprv_t));
         \\    try testing.expectEqual(
-        \\        @as(c_int, c.DECAF448_OK),
-        \\        c.decaf448_bip32_master_from_seed(&master, seed.ptr, seed.len),
+        \\        @as(c_int, c.SCHNORR448_OK),
+        \\        c.schnorr448_bip32_master_from_seed(&master, seed.ptr, seed.len),
         \\    );
         \\    try testing.expectEqual(
         \\        @as(c_int, c.DECAF448_OK),
         \\        c.decaf448_seckey_validate(&master.seckey),
         \\    );
         \\
-        \\    var hardened: c.decaf448_xprv_t = undefined;
-        \\    defer c.decaf448_zeroize(&hardened, @sizeOf(c.decaf448_xprv_t));
+        \\    var hardened: c.schnorr448_xprv_t = undefined;
+        \\    defer c.decaf448_zeroize(&hardened, @sizeOf(c.schnorr448_xprv_t));
         \\    try testing.expectEqual(
-        \\        @as(c_int, c.DECAF448_OK),
-        \\        c.decaf448_bip32_derive_xprv(&hardened, &master, c.DECAF448_HARDENED_BIT | 44),
+        \\        @as(c_int, c.SCHNORR448_OK),
+        \\        c.schnorr448_bip32_derive_xprv(&hardened, &master, c.SCHNORR448_HARDENED_BIT | 44),
         \\    );
         \\
-        \\    var parent_xpub: c.decaf448_xpub_t = undefined;
+        \\    var parent_xpub: c.schnorr448_xpub_t = undefined;
         \\    try testing.expectEqual(
-        \\        @as(c_int, c.DECAF448_OK),
-        \\        c.decaf448_bip32_xpub_from_xprv(&parent_xpub, &hardened),
+        \\        @as(c_int, c.SCHNORR448_OK),
+        \\        c.schnorr448_bip32_xpub_from_xprv(&parent_xpub, &hardened),
         \\    );
         \\    try testing.expectEqual(
         \\        @as(c_int, c.DECAF448_OK),
         \\        c.decaf448_pubkey_validate(&parent_xpub.pubkey),
         \\    );
         \\
-        \\    var child_xprv: c.decaf448_xprv_t = undefined;
-        \\    defer c.decaf448_zeroize(&child_xprv, @sizeOf(c.decaf448_xprv_t));
+        \\    var child_xprv: c.schnorr448_xprv_t = undefined;
+        \\    defer c.decaf448_zeroize(&child_xprv, @sizeOf(c.schnorr448_xprv_t));
         \\    try testing.expectEqual(
-        \\        @as(c_int, c.DECAF448_OK),
-        \\        c.decaf448_bip32_derive_xprv(&child_xprv, &hardened, 7),
+        \\        @as(c_int, c.SCHNORR448_OK),
+        \\        c.schnorr448_bip32_derive_xprv(&child_xprv, &hardened, 7),
         \\    );
         \\
-        \\    var child_xpub: c.decaf448_xpub_t = undefined;
+        \\    var child_xpub: c.schnorr448_xpub_t = undefined;
         \\    try testing.expectEqual(
-        \\        @as(c_int, c.DECAF448_OK),
-        \\        c.decaf448_bip32_derive_xpub(&child_xpub, &parent_xpub, 7),
+        \\        @as(c_int, c.SCHNORR448_OK),
+        \\        c.schnorr448_bip32_derive_xpub(&child_xpub, &parent_xpub, 7),
         \\    );
         \\
         \\    // Cross-check pubkey derivation via core libdecaf448.a symbol.
@@ -144,16 +144,170 @@ pub fn build(b: *std.Build) void {
         \\    try testing.expectEqualSlices(u8, &child_xprv.chain_code.bytes, &child_xpub.chain_code.bytes);
         \\
         \\    // Sign with derived child secret key and verify with publicly derived xpub.
-        \\    const digest: c.decaf448_digest_t = .{ .bytes = @splat(0x42) };
-        \\    const aux: c.decaf448_aux_rand_t = .{ .bytes = @splat(0x24) };
-        \\    var sig: c.decaf448_sig_t = undefined;
+        \\    const digest: c.schnorr448_digest_t = .{ .bytes = @splat(0x42) };
+        \\    const aux: c.schnorr448_aux_rand_t = .{ .bytes = @splat(0x24) };
+        \\    var sig: c.schnorr448_sig_t = undefined;
         \\    try testing.expectEqual(
-        \\        @as(c_int, c.DECAF448_OK),
-        \\        c.decaf448_schnorr_sign(&sig, &child_xprv.seckey, &digest, &aux),
+        \\        @as(c_int, c.SCHNORR448_OK),
+        \\        c.schnorr448_sign(&sig, &child_xprv.seckey, &digest, &aux),
+        \\    );
+        \\    try testing.expectEqual(
+        \\        @as(c_int, c.SCHNORR448_OK),
+        \\        c.schnorr448_verify(&child_xpub.pubkey, &digest, &sig),
+        \\    );
+        \\}
+        \\
+        \\test "dual-library static link: BIP-32 tweak + MuSig2 + schnorr448_verify end-to-end" {
+        \\    // Derive 3 independent signer keys via BIP-32.
+        \\    const seeds = [3][]const u8{
+        \\        "dual-lib-musig2-signer-0-seed-0001",
+        \\        "dual-lib-musig2-signer-1-seed-0002",
+        \\        "dual-lib-musig2-signer-2-seed-0003",
+        \\    };
+        \\    var sks: [3]c.decaf448_seckey_t = undefined;
+        \\    defer c.decaf448_zeroize(&sks, @sizeOf(@TypeOf(sks)));
+        \\    var pks: [3]c.decaf448_pubkey_t = undefined;
+        \\    for (0..3) |i| {
+        \\        var xprv: c.schnorr448_xprv_t = undefined;
+        \\        defer c.decaf448_zeroize(&xprv, @sizeOf(c.schnorr448_xprv_t));
+        \\        try testing.expectEqual(
+        \\            @as(c_int, c.SCHNORR448_OK),
+        \\            c.schnorr448_bip32_master_from_seed(&xprv, seeds[i].ptr, seeds[i].len),
+        \\        );
+        \\        sks[i] = xprv.seckey;
+        \\        try testing.expectEqual(
+        \\            @as(c_int, c.DECAF448_OK),
+        \\            c.decaf448_pubkey_from_seckey(&pks[i], &sks[i]),
+        \\        );
+        \\    }
+        \\
+        \\    // Sort public keys canonically while tracking corresponding secret keys.
+        \\    var sorted_pks = pks;
+        \\    try testing.expectEqual(
+        \\        @as(c_int, c.SCHNORR448_OK),
+        \\        c.schnorr448_musig2_key_sort(&sorted_pks, 3),
+        \\    );
+        \\    var sorted_sks: [3]c.decaf448_seckey_t = undefined;
+        \\    defer c.decaf448_zeroize(&sorted_sks, @sizeOf(@TypeOf(sorted_sks)));
+        \\    for (0..3) |i| {
+        \\        for (0..3) |j| {
+        \\            if (std.mem.eql(u8, &sorted_pks[i].bytes, &pks[j].bytes)) {
+        \\                sorted_sks[i] = sks[j];
+        \\                break;
+        \\            }
+        \\        }
+        \\    }
+        \\
+        \\    // Aggregate keys and apply a 2-level non-hardened BIP-32 watch-only tweak chain (/ 0 / 5).
+        \\    var ctx: c.schnorr448_musig2_keyagg_ctx_t = undefined;
+        \\    try testing.expectEqual(
+        \\        @as(c_int, c.SCHNORR448_OK),
+        \\        c.schnorr448_musig2_key_agg(&ctx, &sorted_pks, 3),
         \\    );
         \\    try testing.expectEqual(
         \\        @as(c_int, c.DECAF448_OK),
-        \\        c.decaf448_schnorr_verify(&child_xpub.pubkey, &digest, &sig),
+        \\        c.decaf448_pubkey_validate(&ctx.agg_pubkey),
+        \\    );
+        \\
+        \\    var agg_xpub: c.schnorr448_xpub_t = .{
+        \\        .pubkey = ctx.agg_pubkey,
+        \\        .chain_code = .{ .bytes = @splat(0x55) },
+        \\    };
+        \\    for ([_]u32{ 0, 5 }) |idx| {
+        \\        var tw: c.decaf448_tweak_t = undefined;
+        \\        var tweaked_direct: c.decaf448_pubkey_t = undefined;
+        \\        const prev_pk = agg_xpub.pubkey;
+        \\        try testing.expectEqual(
+        \\            @as(c_int, c.SCHNORR448_OK),
+        \\            c.schnorr448_bip32_derive_xpub_tweak(&agg_xpub, &tw, &agg_xpub, idx),
+        \\        );
+        \\        // Cross-check tweak homomorphism with core libdecaf448.a symbol.
+        \\        try testing.expectEqual(
+        \\            @as(c_int, c.DECAF448_OK),
+        \\            c.decaf448_pubkey_tweak_add(&tweaked_direct, &prev_pk, &tw),
+        \\        );
+        \\        try testing.expectEqualSlices(u8, &tweaked_direct.bytes, &agg_xpub.pubkey.bytes);
+        \\
+        \\        try testing.expectEqual(
+        \\            @as(c_int, c.SCHNORR448_OK),
+        \\            c.schnorr448_musig2_apply_tweak(&ctx, &ctx, &tw),
+        \\        );
+        \\        try testing.expectEqualSlices(u8, &agg_xpub.pubkey.bytes, &ctx.agg_pubkey.bytes);
+        \\    }
+        \\
+        \\    // Cooperative 3-of-3 signing: nonce_gen + counter_nonce_gen + deterministic_sign.
+        \\    const digest: c.schnorr448_digest_t = .{ .bytes = @splat(0x7A) };
+        \\    const rand0: c.schnorr448_musig2_session_rand_t = .{ .bytes = @splat(0x11) };
+        \\    const aux2: c.schnorr448_aux_rand_t = .{ .bytes = @splat(0x33) };
+        \\
+        \\    var sn0: c.schnorr448_musig2_secnonce_t = undefined;
+        \\    var pn0: c.schnorr448_musig2_pubnonce_t = undefined;
+        \\    defer c.decaf448_zeroize(&sn0, @sizeOf(c.schnorr448_musig2_secnonce_t));
+        \\    try testing.expectEqual(
+        \\        @as(c_int, c.SCHNORR448_OK),
+        \\        c.schnorr448_musig2_nonce_gen(&sn0, &pn0, &rand0, &sorted_sks[0], &sorted_pks[0], &ctx.agg_pubkey, &digest, "dual", 4),
+        \\    );
+        \\
+        \\    var sn1: c.schnorr448_musig2_secnonce_t = undefined;
+        \\    var pn1: c.schnorr448_musig2_pubnonce_t = undefined;
+        \\    defer c.decaf448_zeroize(&sn1, @sizeOf(c.schnorr448_musig2_secnonce_t));
+        \\    try testing.expectEqual(
+        \\        @as(c_int, c.SCHNORR448_OK),
+        \\        c.schnorr448_musig2_counter_nonce_gen(&sn1, &pn1, 9, &sorted_sks[1], &sorted_pks[1], &ctx.agg_pubkey, &digest, null, 0),
+        \\    );
+        \\
+        \\    const other_pns = [_]c.schnorr448_musig2_pubnonce_t{ pn0, pn1 };
+        \\    var agg_other: c.schnorr448_musig2_aggnonce_t = undefined;
+        \\    try testing.expectEqual(
+        \\        @as(c_int, c.SCHNORR448_OK),
+        \\        c.schnorr448_musig2_nonce_agg(&agg_other, &other_pns, 2),
+        \\    );
+        \\
+        \\    var pn2: c.schnorr448_musig2_pubnonce_t = undefined;
+        \\    var psig2: c.schnorr448_musig2_psig_t = undefined;
+        \\    try testing.expectEqual(
+        \\        @as(c_int, c.SCHNORR448_OK),
+        \\        c.schnorr448_musig2_deterministic_sign(&pn2, &psig2, &sorted_sks[2], &agg_other, &ctx, &digest, &aux2),
+        \\    );
+        \\
+        \\    const all_pns = [_]c.schnorr448_musig2_pubnonce_t{ pn0, pn1, pn2 };
+        \\    var aggnonce: c.schnorr448_musig2_aggnonce_t = undefined;
+        \\    try testing.expectEqual(
+        \\        @as(c_int, c.SCHNORR448_OK),
+        \\        c.schnorr448_musig2_nonce_agg(&aggnonce, &all_pns, 3),
+        \\    );
+        \\
+        \\    var session: c.schnorr448_musig2_session_t = undefined;
+        \\    try testing.expectEqual(
+        \\        @as(c_int, c.SCHNORR448_OK),
+        \\        c.schnorr448_musig2_session_init(&session, &ctx, &aggnonce, &digest),
+        \\    );
+        \\
+        \\    var psig0: c.schnorr448_musig2_psig_t = undefined;
+        \\    var psig1: c.schnorr448_musig2_psig_t = undefined;
+        \\    try testing.expectEqual(
+        \\        @as(c_int, c.SCHNORR448_OK),
+        \\        c.schnorr448_musig2_partial_sign(&psig0, &sn0, &sorted_sks[0], &session),
+        \\    );
+        \\    try testing.expectEqual(
+        \\        @as(c_int, c.SCHNORR448_OK),
+        \\        c.schnorr448_musig2_partial_sign(&psig1, &sn1, &sorted_sks[1], &session),
+        \\    );
+        \\
+        \\    // Verify all 3 partial signatures and aggregate into a standard 112-byte Schnorr signature.
+        \\    try testing.expectEqual(@as(c_int, c.SCHNORR448_OK), c.schnorr448_musig2_partial_verify(&psig0, &pn0, &sorted_pks[0], &session));
+        \\    try testing.expectEqual(@as(c_int, c.SCHNORR448_OK), c.schnorr448_musig2_partial_verify(&psig1, &pn1, &sorted_pks[1], &session));
+        \\    try testing.expectEqual(@as(c_int, c.SCHNORR448_OK), c.schnorr448_musig2_partial_verify(&psig2, &pn2, &sorted_pks[2], &session));
+        \\
+        \\    const psigs = [_]c.schnorr448_musig2_psig_t{ psig0, psig1, psig2 };
+        \\    var agg_sig: c.schnorr448_sig_t = undefined;
+        \\    try testing.expectEqual(
+        \\        @as(c_int, c.SCHNORR448_OK),
+        \\        c.schnorr448_musig2_partial_sig_agg(&agg_sig, &psigs, 3, &session),
+        \\    );
+        \\    try testing.expectEqual(
+        \\        @as(c_int, c.SCHNORR448_OK),
+        \\        c.schnorr448_verify(&agg_xpub.pubkey, &digest, &agg_sig),
         \\    );
         \\}
         \\
@@ -201,12 +355,12 @@ pub fn build(b: *std.Build) void {
     });
     const embedded_lib = b.addLibrary(.{
         .linkage = .static,
-        .name = "decaf448_schnorr_bip32",
+        .name = "schnorr448",
         .root_module = embedded_mod,
     });
     const check_embedded_step = b.step(
         "check-embedded",
-        "Cross-compile libdecaf448_schnorr_bip32.a for freestanding ARM Cortex-M4 (zero libc)",
+        "Cross-compile libschnorr448.a for freestanding ARM Cortex-M4 (zero libc)",
     );
     check_embedded_step.dependOn(&embedded_lib.step);
 }
