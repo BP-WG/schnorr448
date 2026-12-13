@@ -83,6 +83,8 @@ fn emit_rerun_zig_tree(dir: &Path) {
             let path = entry.path();
             if path.is_file() {
                 println!("cargo:rerun-if-changed={}", path.display());
+            } else if path.is_dir() {
+                emit_rerun_zig_tree(&path);
             }
         }
     }
@@ -142,13 +144,23 @@ fn main() {
 
     let manifest_dir =
         PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
-    let repo_root = manifest_dir
-        .parent()
-        .and_then(Path::parent)
-        .expect("crates/schnorr448-ffi must live two levels below workspace root");
-
-    let proto_include = repo_root.join("include");
-    let decaf_root = repo_root.join("deps").join("decaf448.zig");
+    let zig_dir = manifest_dir.join("zig");
+    let (proto_src, proto_include, decaf_root) = if zig_dir.join("src").join("c_api.zig").is_file()
+    {
+        (
+            zig_dir.join("src"),
+            zig_dir.join("include"),
+            zig_dir.join("decaf448"),
+        )
+    } else if let Some(repo_root) = manifest_dir.parent().and_then(Path::parent) {
+        (
+            repo_root.join("src"),
+            repo_root.join("include"),
+            repo_root.join("deps").join("decaf448.zig"),
+        )
+    } else {
+        panic!("missing bundled Zig sources under `{}`", zig_dir.display());
+    };
     let decaf_include = decaf_root.join("include");
 
     println!("cargo:include={}", proto_include.display());
@@ -193,18 +205,24 @@ fn main() {
     }
 
     // Path 2: Compile freestanding Zig archives directly into Cargo's `OUT_DIR`.
-    let proto_c_api = repo_root.join("src").join("c_api.zig");
+    let proto_c_api = proto_src.join("c_api.zig");
+    if !proto_c_api.is_file() {
+        panic!(
+            "missing `schnorr448` Zig sources under `{}`",
+            proto_src.display()
+        );
+    }
     let decaf_c_api = decaf_root.join("src").join("c_api.zig");
     let decaf_mod_root = decaf_root.join("src").join("root.zig");
     if !decaf_c_api.is_file() || !decaf_mod_root.is_file() {
         panic!(
-            "missing `deps/decaf448.zig` sources under `{}`; initialize the submodule with \
+            "missing `decaf448.zig` sources under `{}`; initialize the submodule with \
              `git submodule update --init --recursive`",
             decaf_root.display()
         );
     }
 
-    emit_rerun_zig_tree(&repo_root.join("src"));
+    emit_rerun_zig_tree(&proto_src);
     emit_rerun_zig_tree(&proto_include);
     emit_rerun_zig_tree(&decaf_root.join("src"));
     emit_rerun_zig_tree(&decaf_include);
