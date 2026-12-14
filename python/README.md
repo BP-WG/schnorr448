@@ -6,7 +6,13 @@ All scalar, curve, encoding, transcript hashing, and constant-time secret wiping
 
 ## Installation & Layout
 
-Install directly from the repository root:
+Install from PyPI (uses prebuilt shared libraries — no Zig compiler required):
+
+```sh
+pip install schnorr448
+```
+
+Or install directly from the repository root:
 
 ```sh
 pip install ./python
@@ -68,10 +74,15 @@ verify(ctx.aggregate_public_key(), digest, agg_sig)
 - `SCHNORR448_ZIG_OPTIMIZE`: Zig optimization mode when compiling from source (defaults to `"ReleaseFast"`).
 - `SCHNORR448_ZIG_TARGET`: Optional explicit Zig target triple.
 
-## Running Tests
+## Running Tests & Building Distributions
 
 From the repository root:
 
 ```sh
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=python/src python3 -m unittest discover -s python/tests -v
+
+# Build sdist + all 8 platform wheels into python/dist/
+./python/scripts/build_dist.py
 ```
+
+See [`docs/publishing.md`](../docs/publishing.md#2-python--pypi-schnorr448) for PyPI publication instructions.

@@ -6,12 +6,13 @@ build-backend = "setuptools.build_meta"
 name = "schnorr448"
 version = "0.1.0"
 description = "Hedged deterministic SHA-256 Schnorr signatures, HMAC-SHA256 BIP-32 derivation, and MuSig2* (BIP-0327) multi-signatures over Decaf448 (RFC 9496)."
+readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.9"
 authors = [
     { name = "Dr Maxim Orlovsky", email = "orlovsky@lnp-bp.org" },
 ]
-keywords = ["musig", "schnorr", "decaf448", "curve448", "edwards448"]
+keywords = ["musig", "musig2", "schnorr", "decaf448", "curve448", "edwards448", "bip32"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
@@ -28,10 +29,12 @@ classifiers = [
 dependencies = []
 
 [project.urls]
+Homepage = "https://github.com/BP-WG/schnorr448"
 Repository = "https://github.com/BP-WG/schnorr448"
+Issues = "https://github.com/BP-WG/schnorr448/issues"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-schnorr448 = ["py.typed"]
+schnorr448 = ["py.typed", "_lib/*.dylib", "_lib/*.so", "_lib/*.dll"]

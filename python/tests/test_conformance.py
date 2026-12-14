@@ -45,7 +45,14 @@ import schnorr448._ffi as ffi
 # RFC 9496 Section 5 group order l (used strictly as test oracle, matching conformance.zig).
 ORDER = (1 << 446) - 13818066809895115352007386748515426880336692474882178609894547503885
 
-_PROFILE_PATH = Path(__file__).resolve().parents[2] / "tests" / "profile.txt"
+def _resolve_profile_path() -> Path:
+    local = Path(__file__).resolve().parent / "fixtures" / "profile.txt"
+    if local.is_file():
+        return local
+    return Path(__file__).resolve().parents[2] / "tests" / "profile.txt"
+
+
+_PROFILE_PATH = _resolve_profile_path()
 
 
 def _load_all_fixtures() -> Dict[str, bytes]:

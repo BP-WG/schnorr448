@@ -405,10 +405,12 @@ Matching the Rust wrapper's zero-dependency design, four single-package language
 
 | Directory | Package / Module | Mechanism & Security Invariants |
 | --- | --- | --- |
-| [`swift/`](swift/README.md) | `Schnorr448` | Swift 6 package with internal `_CSchnorr448` Clang module + `ZigBuildPlugin`; compile-time noncopyable (`~Copyable`) `SecNonce`, zeroizing heap `SecretBox` (`deinit`), typed `throws(Schnorr448Error)`, redacted `debugDescription`. |
-| [`kotlin/`](kotlin/README.md) | `org.lnpbp.schnorr448` | JDK 22+ `java.lang.foreign` (Panama FFM, zero JNI, `internal` FFI bindings); off-heap `Arena` + `Cleaner` single-use `SecNonce`, `AutoCloseable` secrets, confined staging wipe, redacted `toString()`. |
-| [`python/`](python/README.md) | `schnorr448` | Python 3.9+ stdlib `ctypes` (`_ffi` `Structure` ABI layout checks); non-copyable/non-picklable single-use `SecNonce`, `weakref.finalize` + context-manager zeroization, redacted `__repr__`. |
-| [`js/`](js/README.md) | `schnorr448` | Zero-import `wasm32-freestanding` WebAssembly (~66 KB, ESM + `.d.ts` types); isolated linear-memory `ScratchArena` wiped in `finally`, `[Symbol.dispose]` + `FinalizationRegistry`, single-use `#consumed` `SecNonce`. |
+| [`swift/`](swift/README.md) | `schnorr448` (`import Schnorr448`) | Swift 6 package with multi-platform `staticLibrary` `.artifactbundle` (release) / `ZigBuildPlugin` (dev); compile-time noncopyable (`~Copyable`) `SecNonce`, zeroizing heap `SecretBox` (`deinit`), typed `throws(Schnorr448Error)`, redacted `debugDescription`. |
+| [`kotlin/`](kotlin/README.md) | `schnorr448` (`org.lnpbp:schnorr448`) | JDK 22+ `java.lang.foreign` (Panama FFM, zero JNI, `internal` FFI + embedded JAR natives); off-heap `Arena` + `Cleaner` single-use `SecNonce`, `AutoCloseable` secrets, confined staging wipe, redacted `toString()`. |
+| [`python/`](python/README.md) | `schnorr448` | Python 3.9+ stdlib `ctypes` (`py3-none-<platform>` wheels + `_ffi` `Structure` ABI layout checks); non-copyable/non-picklable single-use `SecNonce`, `weakref.finalize` + context-manager zeroization, redacted `__repr__`. |
+| [`js/`](js/README.md) | `schnorr448` | Zero-import `wasm32-freestanding` WebAssembly (~66 KB bundled in npm package, ESM + `.d.ts` types); isolated linear-memory `ScratchArena` wiped in `finally`, `[Symbol.dispose]` + `FinalizationRegistry`, single-use `#consumed` `SecNonce`. |
+
+See [`docs/publishing.md`](docs/publishing.md) for instructions on building release distributions and publishing all `schnorr448` packages to Swift Package Registry / Swift Package Index, PyPI, Maven Central, and npm.
 
 ---
 

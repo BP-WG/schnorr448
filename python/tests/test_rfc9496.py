@@ -23,13 +23,20 @@ from schnorr448 import (
     Signature,
 )
 
-_VECTORS_PATH = (
-    Path(__file__).resolve().parents[2]
-    / "rust"
-    / "schnorr448"
-    / "tests"
-    / "rfc9496.txt"
-)
+def _resolve_vectors_path() -> Path:
+    local = Path(__file__).resolve().parent / "fixtures" / "rfc9496.txt"
+    if local.is_file():
+        return local
+    return (
+        Path(__file__).resolve().parents[2]
+        / "rust"
+        / "schnorr448"
+        / "tests"
+        / "rfc9496.txt"
+    )
+
+
+_VECTORS_PATH = _resolve_vectors_path()
 
 
 def _vectors(section: str, count: int) -> List[bytes]:

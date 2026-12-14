@@ -127,6 +127,31 @@ def _compile_zig_shared_lib(
         )
 
 
+def _try_bundled_lib_dir() -> Tuple[Path, Path] | None:
+    bundled_dir = Path(__file__).resolve().parent / "_lib"
+    if not bundled_dir.is_dir():
+        return None
+    decaf_path = next(
+        (
+            bundled_dir / cand
+            for cand in _shared_lib_candidates("decaf448")
+            if (bundled_dir / cand).is_file()
+        ),
+        None,
+    )
+    proto_path = next(
+        (
+            bundled_dir / cand
+            for cand in _shared_lib_candidates("schnorr448")
+            if (bundled_dir / cand).is_file()
+        ),
+        None,
+    )
+    if decaf_path is not None and proto_path is not None:
+        return decaf_path, proto_path
+    return None
+
+
 def resolve_shared_libraries() -> Tuple[Path, Path]:
     """Resolve paths to ``(libdecaf448, libschnorr448)`` shared libraries."""
     proto_dir_env = os.environ.get("SCHNORR448_LIB_DIR")
@@ -139,6 +164,10 @@ def resolve_shared_libraries() -> Tuple[Path, Path]:
             decaf_dir, "decaf448", "DECAF448_LIB_DIR / SCHNORR448_LIB_DIR"
         )
         return decaf_lib, proto_lib
+
+    bundled = _try_bundled_lib_dir()
+    if bundled is not None:
+        return bundled
 
     proto_src, proto_include, decaf_root = _locate_zig_sources()
     proto_c_api = proto_src / "c_api.zig"

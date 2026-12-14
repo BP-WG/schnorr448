@@ -30,28 +30,74 @@ private func fnv1a64Hex(_ s: String) -> String {
 }
 
 let env = ProcessInfo.processInfo.environment
-let optimize = env["SCHNORR448_ZIG_OPTIMIZE"] ?? "ReleaseFast"
-let targetTriple = hostTarget(env: env)
+let packageDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+let artifactBundleRelPath = "Artifacts/_CSchnorr448.artifactbundle"
+let hasArtifactBundle = FileManager.default.fileExists(
+    atPath: packageDir
+        .appendingPathComponent(artifactBundleRelPath)
+        .appendingPathComponent("info.json")
+        .path
+)
 
-let ffiPlugins: [Target.PluginUsage]
-let linkerFlags: [String]
+var targets: [Target] = []
 
-if let libDir = env["SCHNORR448_LIB_DIR"], !libDir.isEmpty {
-    let decafDir = env["DECAF448_LIB_DIR"] ?? libDir
-    linkerFlags = ["\(libDir)/libschnorr448.a", "\(decafDir)/libdecaf448.a"]
-    ffiPlugins = []
+if hasArtifactBundle {
+    targets.append(
+        .binaryTarget(
+            name: "_CSchnorr448",
+            path: artifactBundleRelPath
+        )
+    )
+    targets.append(
+        .target(
+            name: "Schnorr448",
+            dependencies: ["_CSchnorr448"]
+        )
+    )
 } else {
-    let keyHash = fnv1a64Hex("schnorr448-0.1.0|\(optimize)|\(targetTriple)")
-    let outLibDir = FileManager.default.temporaryDirectory
-        .appendingPathComponent("schnorr448-swift-\(keyHash)").path
-    linkerFlags = ["\(outLibDir)/libschnorr448.a", "\(outLibDir)/libdecaf448.a"]
-    ffiPlugins = [.plugin(name: "ZigBuildPlugin")]
+    let optimize = env["SCHNORR448_ZIG_OPTIMIZE"] ?? "ReleaseFast"
+    let targetTriple = hostTarget(env: env)
+    let ffiPlugins: [Target.PluginUsage]
+    let linkerFlags: [String]
+
+    if let libDir = env["SCHNORR448_LIB_DIR"], !libDir.isEmpty {
+        let decafDir = env["DECAF448_LIB_DIR"] ?? libDir
+        linkerFlags = ["\(libDir)/libschnorr448.a", "\(decafDir)/libdecaf448.a"]
+        ffiPlugins = []
+    } else {
+        let keyHash = fnv1a64Hex("schnorr448-0.1.0|\(optimize)|\(targetTriple)")
+        let outLibDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("schnorr448-swift-\(keyHash)").path
+        linkerFlags = ["\(outLibDir)/libschnorr448.a", "\(outLibDir)/libdecaf448.a"]
+        ffiPlugins = [.plugin(name: "ZigBuildPlugin")]
+        targets.append(
+            .plugin(
+                name: "ZigBuildPlugin",
+                capability: .buildTool()
+            )
+        )
+    }
+
+    targets.append(
+        .target(
+            name: "_CSchnorr448",
+            publicHeadersPath: "include"
+        )
+    )
+    targets.append(
+        .target(
+            name: "Schnorr448",
+            dependencies: ["_CSchnorr448"],
+            linkerSettings: [.unsafeFlags(linkerFlags)],
+            plugins: ffiPlugins
+        )
+    )
 }
 
 var testSwiftSettings: [SwiftSetting] = []
 var testLinkerSettings: [LinkerSetting] = []
 #if os(macOS)
-if !(env["DEVELOPER_DIR"] ?? "").contains("Xcode.app") {
+if !hasArtifactBundle && !(env["DEVELOPER_DIR"] ?? "").contains("Xcode.app") {
     testSwiftSettings.append(.unsafeFlags([
         "-plugin-path",
         "/Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing",
@@ -63,8 +109,29 @@ if !(env["DEVELOPER_DIR"] ?? "").contains("Xcode.app") {
 }
 #endif
 
+var testExcludes: [String] = []
+if FileManager.default.fileExists(
+    atPath: packageDir
+        .appendingPathComponent("Tests")
+        .appendingPathComponent("Schnorr448Tests")
+        .appendingPathComponent("Fixtures")
+        .path
+) {
+    testExcludes.append("Fixtures")
+}
+
+targets.append(
+    .testTarget(
+        name: "Schnorr448Tests",
+        dependencies: ["Schnorr448", "_CSchnorr448"],
+        exclude: testExcludes,
+        swiftSettings: testSwiftSettings,
+        linkerSettings: testLinkerSettings
+    )
+)
+
 let package = Package(
-    name: "Schnorr448",
+    name: "schnorr448",
     platforms: [
         .macOS(.v14),
         .iOS(.v16),
@@ -73,28 +140,7 @@ let package = Package(
         .visionOS(.v1),
     ],
     products: [
-        .library(name: "Schnorr448", targets: ["Schnorr448"]),
+        .library(name: "schnorr448", targets: ["Schnorr448"]),
     ],
-    targets: [
-        .plugin(
-            name: "ZigBuildPlugin",
-            capability: .buildTool()
-        ),
-        .target(
-            name: "_CSchnorr448",
-            publicHeadersPath: "include"
-        ),
-        .target(
-            name: "Schnorr448",
-            dependencies: ["_CSchnorr448"],
-            linkerSettings: [.unsafeFlags(linkerFlags)],
-            plugins: ffiPlugins
-        ),
-        .testTarget(
-            name: "Schnorr448Tests",
-            dependencies: ["Schnorr448", "_CSchnorr448"],
-            swiftSettings: testSwiftSettings,
-            linkerSettings: testLinkerSettings
-        ),
-    ]
+    targets: targets
 )

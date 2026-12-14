@@ -819,16 +819,24 @@ const isServerRuntime =
   typeof globalThis.Deno !== 'undefined';
 
 if (isServerRuntime) {
-  const [fsMod, pathMod] = await Promise.all([
+  const [fsMod, pathMod, urlMod] = await Promise.all([
     import('node:fs'),
     import('node:path'),
+    import('node:url'),
   ]);
   const fs = fsMod.default ?? fsMod;
   const path = pathMod.default ?? pathMod;
+  const { fileURLToPath } = urlMod;
 
   let wasmBytes = null;
   const explicitWasmPath = process.env?.SCHNORR448_WASM_PATH;
   const explicitLibDir = process.env?.SCHNORR448_LIB_DIR;
+  const bundledWasmPath = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    '..',
+    'wasm',
+    'schnorr448.wasm',
+  );
 
   if (explicitWasmPath) {
     if (!fs.existsSync(explicitWasmPath)) {
@@ -840,6 +848,8 @@ if (isServerRuntime) {
     if (fs.existsSync(candidate)) {
       wasmBytes = fs.readFileSync(candidate);
     }
+  } else if (fs.existsSync(bundledWasmPath)) {
+    wasmBytes = fs.readFileSync(bundledWasmPath);
   }
 
   if (wasmBytes === null) {

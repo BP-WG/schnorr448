@@ -12,9 +12,17 @@ All finite-field, scalar, group, transcript hashing, and constant-time wiping op
 - **BIP-32 HD Derivation**: `ExtendedSecretKey` (`Xprv`), `ExtendedPublicKey` (`Xpub`), `ChildIndex`, `ChainCode`, and path helpers (`derivePath`, `derivePathStr`, `deriveChildPublicWithTweak`).
 - **MuSig2\* (BIP-0327)**: `sortPubkeys`, `KeyAggContext`, `Session`, `nonceGen`, `counterNonceGen`, `nonceAgg`, `deterministicSign`, and single-use `SecNonce` unconditionally wiped on both the JS and WebAssembly linear-memory sides.
 
-## Build & Test (Node.js)
+## Installation
 
-Requires Node.js 20+ (or Deno / Bun) and Zig `0.17.1+` on `PATH` (or via `ZIG=/path/to/zig`). No `npm install` is required in a clean checkout.
+```bash
+npm install schnorr448
+```
+
+Published npm tarballs ship the precompiled ~66 KB zero-import `wasm/schnorr448.wasm` binary (exported at `schnorr448/schnorr448.wasm`) — **no Zig compiler is needed at install or runtime**.
+
+## Build & Test (Repository Checkout)
+
+Building from a source checkout requires Node.js 20+ (or Deno / Bun) and Zig `0.17.1+` on `PATH` (or via `ZIG=/path/to/zig`). No `npm install` is required.
 
 ```bash
 cd js
@@ -22,8 +30,8 @@ cd js
 # Run all 5 test suites (auto-compiles & caches schnorr448.wasm in os.tmpdir())
 npm test
 
-# Emit a standalone schnorr448.wasm for browser / edge bundlers
-node scripts/build-wasm.js --out /tmp/schnorr448.wasm
+# Emit ./wasm/schnorr448.wasm (also run automatically by `npm pack` / `npm publish` via prepack)
+npm run build
 ```
 
 Environment variables honored by the WebAssembly loader and build script:
@@ -60,13 +68,16 @@ childXpub.verify(digest, sig);
 
 ### Browsers & Edge Workers
 
-Fetch or bundle `schnorr448.wasm` and pass its bytes to `initSync(wasmBytes)` once at startup:
+Import or fetch the bundled `schnorr448/schnorr448.wasm` asset and pass its bytes to `initSync(wasmBytes)` once at startup:
 
 ```js
 import { ExtendedSecretKey, initSync } from 'schnorr448';
 
-const wasmBytes = await fetch('/schnorr448.wasm').then((r) => r.arrayBuffer());
+const wasmUrl = new URL('schnorr448/schnorr448.wasm', import.meta.url);
+const wasmBytes = await fetch(wasmUrl).then((r) => r.arrayBuffer());
 initSync(wasmBytes);
 
 const xprv = ExtendedSecretKey.masterFromSeed(new Uint8Array(32).fill(7));
 ```
+
+See [`docs/publishing.md`](../docs/publishing.md#4-javascript--typescript--npm-registry-schnorr448) for npm publication instructions.

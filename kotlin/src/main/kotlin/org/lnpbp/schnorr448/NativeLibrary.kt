@@ -15,7 +15,10 @@ import java.util.HexFormat
  *
  * 1. When `SCHNORR448_LIB_DIR` is set (with optional `DECAF448_LIB_DIR`, defaulting to
  *    `SCHNORR448_LIB_DIR`), prebuilt shared libraries are loaded directly from those directories.
- * 2. Otherwise, `deps/decaf448.zig/src/c_api.zig` and `src/c_api.zig` are compiled on demand via
+ * 2. When prebuilt native libraries are embedded inside the JAR under
+ *    `/org/lnpbp/schnorr448/native/<os>-<arch>/`, they are extracted to a content-addressed
+ *    temporary cache directory and loaded without requiring `zig` at runtime.
+ * 3. Otherwise, `deps/decaf448.zig/src/c_api.zig` and `src/c_api.zig` are compiled on demand via
  *    `zig build-lib -dynamic` into a deterministic temporary cache directory with isolated
  *    `ZIG_LOCAL_CACHE_DIR` and `ZIG_GLOBAL_CACHE_DIR`.
  */
@@ -65,17 +68,19 @@ internal object NativeLibrary {
             return decafLib to protoLib
         }
 
-        val sources = locateZigSources()
-        val zigBin = System.getenv("ZIG")?.takeIf { it.isNotEmpty() } ?: "zig"
-        val zigOptimize = System.getenv("SCHNORR448_ZIG_OPTIMIZE")?.takeIf { it.isNotEmpty() } ?: "ReleaseFast"
-        val zigTarget = System.getenv("SCHNORR448_ZIG_TARGET")?.takeIf { it.isNotEmpty() }
-
         val tmpBase = sequenceOf(
             System.getenv("JUNIE_TMPDIR"),
             System.getenv("TMPDIR"),
             System.getProperty("java.io.tmpdir"),
         ).firstOrNull { !it.isNullOrEmpty() }
             ?: throw IllegalStateException("Unable to determine system temporary directory")
+
+        tryExtractBundledResources(tmpBase)?.let { return it }
+
+        val sources = locateZigSources()
+        val zigBin = System.getenv("ZIG")?.takeIf { it.isNotEmpty() } ?: "zig"
+        val zigOptimize = System.getenv("SCHNORR448_ZIG_OPTIMIZE")?.takeIf { it.isNotEmpty() } ?: "ReleaseFast"
+        val zigTarget = System.getenv("SCHNORR448_ZIG_TARGET")?.takeIf { it.isNotEmpty() }
 
         val cacheKey = computeSourceFingerprint(sources, zigBin, zigOptimize, zigTarget)
         val cacheRoot = Path.of(tmpBase).toAbsolutePath().normalize()
@@ -143,6 +148,77 @@ internal object NativeLibrary {
             }
         }
 
+        return decafFinal to protoFinal
+    }
+
+    private fun hostResourcePlatform(): Triple<String, String, String>? {
+        val osProp = System.getProperty("os.name", "").lowercase()
+        val archProp = System.getProperty("os.arch", "").lowercase()
+
+        val archNorm = when (archProp) {
+            "aarch64", "arm64" -> "aarch64"
+            "x86_64", "amd64" -> "x86_64"
+            else -> return null
+        }
+
+        return when {
+            osProp.contains("mac") || osProp.contains("darwin") ->
+                Triple("macos-$archNorm", "libdecaf448.dylib", "libschnorr448.dylib")
+            osProp.contains("win") ->
+                Triple("windows-$archNorm", "decaf448.dll", "schnorr448.dll")
+            osProp.contains("linux") ->
+                Triple("linux-$archNorm", "libdecaf448.so", "libschnorr448.so")
+            else -> null
+        }
+    }
+
+    private fun tryExtractBundledResources(tmpBase: String): Pair<Path, Path>? {
+        val (platformDir, decafFileName, protoFileName) = hostResourcePlatform() ?: return null
+        val baseRes = "/org/lnpbp/schnorr448/native/$platformDir"
+        val decafBytes = NativeLibrary::class.java
+            .getResourceAsStream("$baseRes/$decafFileName")
+            ?.use { it.readAllBytes() }
+            ?: return null
+        val protoBytes = NativeLibrary::class.java
+            .getResourceAsStream("$baseRes/$protoFileName")
+            ?.use { it.readAllBytes() }
+            ?: return null
+
+        val md = MessageDigest.getInstance("SHA-256")
+        md.update(platformDir.toByteArray(StandardCharsets.UTF_8))
+        md.update(0.toByte())
+        md.update(decafBytes)
+        md.update(0.toByte())
+        md.update(protoBytes)
+        val hash = HexFormat.of().formatHex(md.digest()).substring(0, 32)
+
+        val cacheRoot = Path.of(tmpBase).toAbsolutePath().normalize()
+            .resolve("schnorr448-kotlin-native-cache")
+            .resolve("bundled-$platformDir-$hash")
+        val decafFinal = cacheRoot.resolve(decafFileName)
+        val protoFinal = cacheRoot.resolve(protoFileName)
+
+        if (Files.isRegularFile(decafFinal) && Files.isRegularFile(protoFinal)) {
+            return decafFinal to protoFinal
+        }
+
+        synchronized(NativeLibrary::class.java) {
+            if (Files.isRegularFile(decafFinal) && Files.isRegularFile(protoFinal)) {
+                return decafFinal to protoFinal
+            }
+            Files.createDirectories(cacheRoot)
+            val stageDir = Files.createTempDirectory(cacheRoot, "extract-")
+            try {
+                val decafTmp = stageDir.resolve(decafFileName)
+                val protoTmp = stageDir.resolve(protoFileName)
+                Files.write(decafTmp, decafBytes)
+                Files.write(protoTmp, protoBytes)
+                moveAtomicallyOrReplace(decafTmp, decafFinal)
+                moveAtomicallyOrReplace(protoTmp, protoFinal)
+            } finally {
+                deleteRecursivelyBestEffort(stageDir)
+            }
+        }
         return decafFinal to protoFinal
     }
 

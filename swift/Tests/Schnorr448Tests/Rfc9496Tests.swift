@@ -6,16 +6,25 @@ import Testing
 struct Rfc9496Tests {
     private func rfcVectors(section: String, expectedCount: Int) throws -> [[UInt8]] {
         let testFile = URL(fileURLWithPath: #filePath)
-        let repoRoot = testFile
+        let localFixturesURL = testFile
             .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-        let vectorsURL = repoRoot
-            .appendingPathComponent("rust")
-            .appendingPathComponent("schnorr448")
-            .appendingPathComponent("tests")
+            .appendingPathComponent("Fixtures")
             .appendingPathComponent("rfc9496.txt")
+        let vectorsURL: URL
+        if FileManager.default.fileExists(atPath: localFixturesURL.path) {
+            vectorsURL = localFixturesURL
+        } else {
+            let repoRoot = testFile
+                .deletingLastPathComponent()
+                .deletingLastPathComponent()
+                .deletingLastPathComponent()
+                .deletingLastPathComponent()
+            vectorsURL = repoRoot
+                .appendingPathComponent("rust")
+                .appendingPathComponent("schnorr448")
+                .appendingPathComponent("tests")
+                .appendingPathComponent("rfc9496.txt")
+        }
 
         let content = try String(contentsOf: vectorsURL, encoding: .utf8)
         var rows: [[UInt8]] = []

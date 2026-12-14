@@ -6,12 +6,21 @@ import Testing
 struct ConformanceTests {
     private static let fixtures: [String: [UInt8]] = {
         let testFile = URL(fileURLWithPath: #filePath)
-        let repoRoot = testFile
+        let localFixturesURL = testFile
             .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-        let profileURL = repoRoot.appendingPathComponent("tests").appendingPathComponent("profile.txt")
+            .appendingPathComponent("Fixtures")
+            .appendingPathComponent("profile.txt")
+        let profileURL: URL
+        if FileManager.default.fileExists(atPath: localFixturesURL.path) {
+            profileURL = localFixturesURL
+        } else {
+            let repoRoot = testFile
+                .deletingLastPathComponent()
+                .deletingLastPathComponent()
+                .deletingLastPathComponent()
+                .deletingLastPathComponent()
+            profileURL = repoRoot.appendingPathComponent("tests").appendingPathComponent("profile.txt")
+        }
         let content = try! String(contentsOf: profileURL, encoding: .utf8)
         var dict: [String: [UInt8]] = [:]
         for line in content.split(separator: "\n") {
