@@ -563,7 +563,7 @@ noinline fn detExpandNonceScalarInto(
     out_k: *decaf448.Scalar,
     masked_sk: *const [56]u8,
     aggothernonce: *const AggNonce,
-    agg_pubkey: *const decaf448.PublicKey,
+    keyagg_ctx_bytes: []const u8,
     digest: *const schnorr.Digest,
     idx: u8,
 ) Error!void {
@@ -571,7 +571,7 @@ noinline fn detExpandNonceScalarInto(
     var k = hash.expandTaggedToScalar(hash.tags.musig_det_nonce, &.{
         masked_sk,
         aggothernonce,
-        agg_pubkey,
+        keyagg_ctx_bytes,
         digest,
         &idx_byte,
     });
@@ -585,7 +585,7 @@ noinline fn detExpandNonceScalarInto(
 noinline fn detNonceHalf(
     masked_sk: *const [56]u8,
     aggothernonce: *const AggNonce,
-    agg_pubkey: *const decaf448.PublicKey,
+    keyagg_ctx_bytes: []const u8,
     digest: *const schnorr.Digest,
     idx: u8,
     other_part: *const [56]u8,
@@ -595,7 +595,7 @@ noinline fn detNonceHalf(
 ) Error!void {
     var k: decaf448.Scalar = decaf448.Scalar.zero;
     defer k.zeroize();
-    try detExpandNonceScalarInto(&k, masked_sk, aggothernonce, agg_pubkey, digest, idx);
+    try detExpandNonceScalarInto(&k, masked_sk, aggothernonce, keyagg_ctx_bytes, digest, idx);
 
     var r_self: decaf448.Element = undefined;
     var r_other: decaf448.Element = undefined;
@@ -651,7 +651,7 @@ noinline fn detPrepareNonces(
     try detNonceHalf(
         &masked_sk,
         aggothernonce,
-        &keyagg_ctx.agg_pubkey,
+        std.mem.asBytes(keyagg_ctx),
         digest,
         0x00,
         aggothernonce[0..56],
@@ -662,7 +662,7 @@ noinline fn detPrepareNonces(
     try detNonceHalf(
         &masked_sk,
         aggothernonce,
-        &keyagg_ctx.agg_pubkey,
+        std.mem.asBytes(keyagg_ctx),
         digest,
         0x01,
         aggothernonce[56..112],
