@@ -628,43 +628,67 @@ public func nonceAgg(_ pubNonces: [PubNonce]) throws(Schnorr448Error) -> AggNonc
 public func deterministicSign(
     secretKey: SecretKey,
     aggOtherNonce: AggNonce,
-    context: KeyAggContext,
+    pubkeys: [PublicKey],
+    tweaks: [Tweak] = [],
     digest: some ContiguousBytes,
     auxRand: (some ContiguousBytes)? = Optional<[UInt8]>.none
 ) throws(Schnorr448Error) -> (PubNonce, PartialSignature) {
+    guard !pubkeys.isEmpty else {
+        throw .invalidSignerCount
+    }
     var rawDigest = try bytesToCStruct(digest, expectedLength: digestLength, into: schnorr448_digest_t.self)
     var rawOther = aggOtherNonce.raw
-    var rawCtx = context.raw
+    let rawPks = pubkeys.map(\.raw)
     var outPn = schnorr448_musig2_pubnonce_t()
     var outPsig = schnorr448_musig2_psig_t()
 
-    let rc: Int32
+    var rawAuxOpt: schnorr448_aux_rand_t?
     if let aux = auxRand {
-        var rawAux = try bytesToCStruct(aux, expectedLength: auxRandLength, into: schnorr448_aux_rand_t.self)
-        defer {
-            withUnsafeMutableBytes(of: &rawAux) { buf in
+        rawAuxOpt = try bytesToCStruct(aux, expectedLength: auxRandLength, into: schnorr448_aux_rand_t.self)
+    } else {
+        rawAuxOpt = nil
+    }
+    defer {
+        if rawAuxOpt != nil {
+            withUnsafeMutableBytes(of: &rawAuxOpt!) { buf in
                 decaf448_zeroize(buf.baseAddress, buf.count)
             }
         }
-        rc = schnorr448_musig2_deterministic_sign(
-            &outPn,
-            &outPsig,
-            secretKey.box.pointer,
-            &rawOther,
-            &rawCtx,
-            &rawDigest,
-            &rawAux
-        )
+    }
+
+    let tweaksPtr: UnsafeMutablePointer<decaf448_tweak_t>?
+    if tweaks.isEmpty {
+        tweaksPtr = nil
     } else {
-        rc = schnorr448_musig2_deterministic_sign(
-            &outPn,
-            &outPsig,
-            secretKey.box.pointer,
-            &rawOther,
-            &rawCtx,
-            &rawDigest,
-            nil
-        )
+        let buf = UnsafeMutablePointer<decaf448_tweak_t>.allocate(capacity: tweaks.count)
+        for (i, tw) in tweaks.enumerated() {
+            (buf + i).initialize(to: tw.box.pointer.pointee)
+        }
+        tweaksPtr = buf
+    }
+    defer {
+        if let buf = tweaksPtr {
+            decaf448_zeroize(UnsafeMutableRawPointer(buf), tweaks.count * MemoryLayout<decaf448_tweak_t>.stride)
+            buf.deinitialize(count: tweaks.count)
+            buf.deallocate()
+        }
+    }
+
+    let rc: Int32 = rawPks.withUnsafeBufferPointer { pkBuf in
+        withOptionalPointer(&rawAuxOpt) { auxPtr in
+            schnorr448_musig2_deterministic_sign(
+                &outPn,
+                &outPsig,
+                secretKey.box.pointer,
+                &rawOther,
+                pkBuf.baseAddress,
+                pkBuf.count,
+                tweaksPtr,
+                tweaks.count,
+                &rawDigest,
+                auxPtr
+            )
+        }
     }
 
     if rc != SCHNORR448_OK.rawValue {

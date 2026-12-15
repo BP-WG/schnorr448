@@ -6,8 +6,9 @@
 //! [`PublicKey::verify`].
 //!
 //! Build [`KeyAggContext`] locally from the agreed ordered signer list and
-//! tweaks. Callers check membership and match each signer to its nonce and
-//! partial signature.
+//! tweaks; never accept a serialized context or session from an untrusted party.
+//! Callers check membership and match each signer to its nonce and partial
+//! signature.
 //!
 //! # Nonce Safety
 //!
@@ -959,16 +960,28 @@ pub fn nonce_agg(pubnonces: &[PubNonce]) -> Result<AggNonce> {
 /// Stateless last-signer MuSig2* signing (BIP-0327 `DeterministicSign`) requiring no
 /// persistent [`SecNonce`] state or RNG.
 ///
+/// Recomputes the [`KeyAggContext`] internally from the ordered `pubkeys` and
+/// plain additive `tweaks`, verifies that `sk.public_key()` appears in `pubkeys`,
+/// and derives `(k1, k2)` deterministically (or hedged with `aux_rand`).
 /// Passing `aux_rand = None` yields the same public nonce and partial signature
 /// as `Some(&[0u8; 32])`. This profile accepts identity components in
 /// `agg_other_nonce`.
 pub fn deterministic_sign(
     sk: &SecretKey,
     agg_other_nonce: &AggNonce,
-    ctx: &KeyAggContext,
+    pubkeys: &[PublicKey],
+    tweaks: &[Tweak],
     digest: &Digest,
     aux_rand: Option<&AuxRand>,
 ) -> Result<(PubNonce, PartialSignature)> {
+    if pubkeys.is_empty() {
+        return Err(Error::InvalidSignerCount);
+    }
+    let tweaks_ptr = if tweaks.is_empty() {
+        ptr::null()
+    } else {
+        tweaks.as_ptr().cast::<ffi::decaf448_tweak_t>()
+    };
     let raw_digest = ffi::schnorr448_digest_t { bytes: *digest };
     let mut raw_aux = aux_rand.map(|aux| ffi::schnorr448_aux_rand_t { bytes: *aux });
     let aux_ptr = match &raw_aux {
@@ -983,15 +996,19 @@ pub fn deterministic_sign(
         bytes: [0u8; PARTIAL_SIG_LEN],
     };
 
-    // SAFETY: All required pointers point to valid stack structs; `aux_ptr` is either
-    // null or points to `raw_aux` for the duration of the call.
+    // SAFETY: `PublicKey` and `Tweak` are `#[repr(transparent)]` over their FFI
+    // counterparts, `pubkeys` is non-empty, `tweaks_ptr` is null iff `tweaks` is
+    // empty, and `aux_ptr` is either null or points to `raw_aux`.
     let rc = unsafe {
         ffi::schnorr448_musig2_deterministic_sign(
             &mut out_pn,
             &mut out_psig,
             &sk.0,
             &agg_other_nonce.0,
-            &ctx.0,
+            pubkeys.as_ptr().cast::<ffi::decaf448_pubkey_t>(),
+            pubkeys.len(),
+            tweaks_ptr,
+            tweaks.len(),
             &raw_digest,
             aux_ptr,
         )
@@ -1010,6 +1027,8 @@ pub fn deterministic_sign(
 const _: () = {
     assert!(size_of::<PublicKey>() == size_of::<ffi::decaf448_pubkey_t>());
     assert!(align_of::<PublicKey>() == align_of::<ffi::decaf448_pubkey_t>());
+    assert!(size_of::<Tweak>() == size_of::<ffi::decaf448_tweak_t>());
+    assert!(align_of::<Tweak>() == align_of::<ffi::decaf448_tweak_t>());
     assert!(size_of::<SecNonce>() == size_of::<ffi::schnorr448_musig2_secnonce_t>());
     assert!(align_of::<SecNonce>() == align_of::<ffi::schnorr448_musig2_secnonce_t>());
     assert!(size_of::<PubNonce>() == size_of::<ffi::schnorr448_musig2_pubnonce_t>());

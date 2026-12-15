@@ -222,13 +222,14 @@ struct MuSig2Tests {
         let (pn2Null, psig2Null) = try deterministicSign(
             secretKey: signers[2].0,
             aggOtherNonce: aggOther,
-            context: ctx,
+            pubkeys: pks,
             digest: digest
         )
         let (pn2Zero, psig2Zero) = try deterministicSign(
             secretKey: signers[2].0,
             aggOtherNonce: aggOther,
-            context: ctx,
+            pubkeys: pks,
+            tweaks: [],
             digest: digest,
             auxRand: [UInt8](repeating: 0, count: 32)
         )
@@ -239,11 +240,28 @@ struct MuSig2Tests {
         let (pn2Hedged, psig2Hedged) = try deterministicSign(
             secretKey: signers[2].0,
             aggOtherNonce: aggOther,
-            context: ctx,
+            pubkeys: pks,
             digest: digest,
             auxRand: aux
         )
         #expect(pn2Null != pn2Hedged)
+
+        #expect(throws: Schnorr448Error.invalidSignerCount) {
+            _ = try deterministicSign(
+                secretKey: signers[2].0,
+                aggOtherNonce: aggOther,
+                pubkeys: [],
+                digest: digest
+            )
+        }
+        #expect(throws: Schnorr448Error.invalidSecretKey) {
+            _ = try deterministicSign(
+                secretKey: signers[2].0,
+                aggOtherNonce: aggOther,
+                pubkeys: Array(pks.prefix(2)),
+                digest: digest
+            )
+        }
 
         let pn0 = ctrPair.pubNonce
         let pn1 = pair1.pubNonce
@@ -259,12 +277,14 @@ struct MuSig2Tests {
         let sig = try session.aggregatePartialSigs([psig0, psig1, psig2Hedged])
         try verify(publicKey: ctx.aggregatePublicKey, digest: digest, signature: sig)
 
-        let singleCtx = try KeyAggContext.aggregate([signers[0].1])
+        let tw = try Tweak.fromWideBytes(fillPattern(count: 112, mul: 43, bias: 7))
+        let singleCtx = try KeyAggContext.aggregate([signers[0].1]).applyTweak(tw)
         let idAgg = try AggNonce(bytes: [UInt8](repeating: 0, count: aggNonceLength))
         let (pnSingle, psigSingle) = try deterministicSign(
             secretKey: signers[0].0,
             aggOtherNonce: idAgg,
-            context: singleCtx,
+            pubkeys: [signers[0].1],
+            tweaks: [tw],
             digest: digest
         )
         let singleAgg = try nonceAgg([pnSingle])

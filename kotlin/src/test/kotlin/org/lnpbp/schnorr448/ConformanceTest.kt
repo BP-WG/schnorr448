@@ -204,7 +204,13 @@ class ConformanceTest {
             val others = nonceAgg(listOf(pair0.second, pair1.second, pair2.second))
             assertContentEquals(fixture(112, "others"), others.toBytes())
 
-            val last = deterministicSign(signerKeys[3], others, ctx, digest, null)
+            val last = Tweak.fromBytes(le56(order - BigInteger.ONE)).use { t1 ->
+                Tweak.fromBytes(le56(8L)).use { t2 ->
+                    Tweak.fromBytes(fixture(56, "child_tweak")).use { t3 ->
+                        deterministicSign(signerKeys[3], others, keys, listOf(t1, t2, t3), digest, null)
+                    }
+                }
+            }
             val nonces = listOf(pair0.second, pair1.second, pair2.second, last.first)
             for (i in 0 until 4) {
                 assertContentEquals(fixture(112, "pubnonce$i"), nonces[i].toBytes())

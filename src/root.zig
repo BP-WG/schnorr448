@@ -426,12 +426,15 @@ test "end-to-end BIP-32 non-hardened watch-only aggregate derivation + MuSig2 si
     var cur_xpub = agg_xpub_0;
     var cur_ctx = agg_ctx_0;
     var intermediate_xpubs: [3]ExtendedPublicKey = undefined;
+    var path_tweaks: [3]Tweak = undefined;
+    defer for (&path_tweaks) |*tw| decaf448.zeroize(tw);
 
     for ([_]u32{ 0, 7, 42 }, 0..) |idx, level| {
         const plain_child = try deriveChildPublic(cur_xpub, idx);
         const derived = try deriveChildPublicWithTweak(cur_xpub, idx);
         try testing.expectEqual(plain_child, derived.xpub);
 
+        path_tweaks[level] = derived.tweak;
         cur_ctx = try applyTweak(cur_ctx, derived.tweak);
         try testing.expectEqual(derived.xpub.pubkey, cur_ctx.agg_pubkey);
 
@@ -460,8 +463,8 @@ test "end-to-end BIP-32 non-hardened watch-only aggregate derivation + MuSig2 si
     var aux_rand: AuxRand = fillPattern(32, 67, 5);
     defer decaf448.zeroize(&aux_rand);
 
-    const det_res_null = try deterministicSign(sorted_sks[2], agg_other, cur_ctx, digest, null);
-    const det_res_hedged = try deterministicSign(sorted_sks[2], agg_other, cur_ctx, digest, aux_rand);
+    const det_res_null = try deterministicSign(sorted_sks[2], agg_other, &sorted_pks, &path_tweaks, digest, null);
+    const det_res_hedged = try deterministicSign(sorted_sks[2], agg_other, &sorted_pks, &path_tweaks, digest, aux_rand);
     try testing.expect(!std.mem.eql(u8, &det_res_null.pubnonce, &det_res_hedged.pubnonce));
 
     for ([_]DeterministicSignResult{ det_res_null, det_res_hedged }) |res2| {
@@ -531,7 +534,7 @@ test "end-to-end constant-time taint check across BIP-32 and MuSig2" {
         var np0 = try nonceGen(rand0, ref_pks[0], .{ .sk = m0.seckey, .aggpk = ctx1.agg_pubkey, .digest = digest });
         defer np0.secnonce.zeroize();
         const agg_other = try nonceAgg(&.{np0.pubnonce});
-        const det1 = try deterministicSign(m1.seckey, agg_other, ctx1, digest, aux1);
+        const det1 = try deterministicSign(m1.seckey, agg_other, &ref_pks, &.{derived.tweak}, digest, aux1);
         const aggnonce = try nonceAgg(&.{ np0.pubnonce, det1.pubnonce });
         const session = try sessionInit(ctx1, aggnonce, digest);
         const psig0 = try partialSign(&np0.secnonce, m0.seckey, session);
@@ -563,7 +566,7 @@ test "end-to-end constant-time taint check across BIP-32 and MuSig2" {
     ts.declassify(&np0.pubnonce);
 
     const agg_other = try nonceAgg(&.{np0.pubnonce});
-    var det1 = try deterministicSign(m1.seckey, agg_other, ctx1, digest, aux1);
+    var det1 = try deterministicSign(m1.seckey, agg_other, &.{ pk0, pk1 }, &.{derived.tweak}, digest, aux1);
     ts.declassify(&det1.pubnonce);
     ts.declassify(&det1.partial_sig);
 

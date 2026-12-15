@@ -106,6 +106,10 @@ pub const SecNonce = extern struct {
 /// accumulated additive tweak `tweak_acc`, key-list digest `keyagg_list_hash`,
 /// and the MuSig2* second distinct public key `second_key` (all-zero if all
 /// participant public keys are identical).
+///
+/// Security: always construct `KeyAggContext` locally from the agreed ordered
+/// participant `pubkeys` and `tweaks`; never deserialize or accept a cached
+/// context from an untrusted party.
 pub const KeyAggContext = extern struct {
     agg_pubkey: decaf448.PublicKey,
     tweak_acc: decaf448.Tweak,
@@ -563,7 +567,7 @@ noinline fn detExpandNonceScalarInto(
     out_k: *decaf448.Scalar,
     masked_sk: *const [56]u8,
     aggothernonce: *const AggNonce,
-    keyagg_ctx_bytes: []const u8,
+    agg_pubkey: *const decaf448.PublicKey,
     digest: *const schnorr.Digest,
     idx: u8,
 ) Error!void {
@@ -571,7 +575,7 @@ noinline fn detExpandNonceScalarInto(
     var k = hash.expandTaggedToScalar(hash.tags.musig_det_nonce, &.{
         masked_sk,
         aggothernonce,
-        keyagg_ctx_bytes,
+        agg_pubkey,
         digest,
         &idx_byte,
     });
@@ -585,7 +589,7 @@ noinline fn detExpandNonceScalarInto(
 noinline fn detNonceHalf(
     masked_sk: *const [56]u8,
     aggothernonce: *const AggNonce,
-    keyagg_ctx_bytes: []const u8,
+    agg_pubkey: *const decaf448.PublicKey,
     digest: *const schnorr.Digest,
     idx: u8,
     other_part: *const [56]u8,
@@ -595,25 +599,59 @@ noinline fn detNonceHalf(
 ) Error!void {
     var k: decaf448.Scalar = decaf448.Scalar.zero;
     defer k.zeroize();
-    try detExpandNonceScalarInto(&k, masked_sk, aggothernonce, keyagg_ctx_bytes, digest, idx);
+    try detExpandNonceScalarInto(&k, masked_sk, aggothernonce, agg_pubkey, digest, idx);
 
     var r_self: decaf448.Element = undefined;
     var r_other: decaf448.Element = undefined;
+    _ = elemDecodeInto(&r_other, other_part, true);
     elemScalarMulBaseInto(&r_self, &k);
     elemEncodeInto(out_pub_part, &r_self);
-    _ = elemDecodeInto(&r_other, other_part, true);
     elemAddInPlace(&r_self, &r_other);
     elemEncodeInto(out_agg_part, &r_self);
     out_k.* = k.toBytes();
 }
 
-/// Validates `sk`, `keyagg_ctx`, and `aggothernonce`, masks `sk` with
-/// `aux_rand orelse [0; 32]`, and populates `secnonce`, `out_pubnonce`, and
-/// `out_aggnonce` in a sibling frame that pops before `sessionInit`/`partialSign`.
+/// Checks whether `pk` appears in `pubkeys` without early exit across the list.
+noinline fn pubkeyInList(
+    pk: *const decaf448.PublicKey,
+    pubkeys: []const decaf448.PublicKey,
+) bool {
+    var found: u8 = 0;
+    for (pubkeys) |*entry| {
+        found |= @intFromBool(std.crypto.timing_safe.eql([56]u8, pk.*, entry.*));
+    }
+    return found != 0;
+}
+
+/// Aggregates `pubkeys` and sequentially applies `tweaks` into `out` in an
+/// isolated stack frame (BIP-0327 `DeterministicSign` internal context setup).
+noinline fn buildKeyAggContextInto(
+    out: *KeyAggContext,
+    pubkeys: []const decaf448.PublicKey,
+    tweaks: []const decaf448.Tweak,
+) Error!void {
+    if (pubkeys.len == 0 or pubkeys.len > std.math.maxInt(u32)) {
+        return error.InvalidSignerCount;
+    }
+    if (tweaks.len > std.math.maxInt(u32)) {
+        return error.InvalidTweak;
+    }
+    try raw.keyAggInto(out, pubkeys);
+    errdefer std.crypto.secureZero(u8, &out.tweak_acc);
+    for (tweaks) |*tw| {
+        try raw.applyTweakInto(out, out, tw);
+    }
+}
+
+/// Validates `sk`, signer membership in `pubkeys`, and `aggothernonce`, masks
+/// `sk` with `aux_rand orelse [0; 32]`, and populates `secnonce`,
+/// `out_pubnonce`, and `out_aggnonce` in a sibling frame that pops before
+/// `sessionInit`/`partialSign`.
 noinline fn detPrepareNonces(
     sk: *const decaf448.SecretKey,
     aggothernonce: *const AggNonce,
-    keyagg_ctx: *const KeyAggContext,
+    pubkeys: []const decaf448.PublicKey,
+    agg_pubkey: *const decaf448.PublicKey,
     digest: *const schnorr.Digest,
     aux_rand: ?*const schnorr.AuxRand,
     out_secnonce: *SecNonce,
@@ -627,10 +665,8 @@ noinline fn detPrepareNonces(
         elemScalarMulBaseEncode(&out_secnonce.pk, &x);
     }
 
-    {
-        var tacc = try validateKeyAggContext(keyagg_ctx);
-        tacc.zeroize();
-    }
+    // BIP-0327 GetSessionKeyAggCoeff: verify signer public key appears in `pubkeys`.
+    if (!pubkeyInList(&out_secnonce.pk, pubkeys)) return error.InvalidSecretKey;
 
     // Validate both halves of `aggothernonce` via `cpoint_ext` (identity allowed).
     if (!elemValidatePoint(aggothernonce[0..56], true)) return error.InvalidNonce;
@@ -651,7 +687,7 @@ noinline fn detPrepareNonces(
     try detNonceHalf(
         &masked_sk,
         aggothernonce,
-        std.mem.asBytes(keyagg_ctx),
+        agg_pubkey,
         digest,
         0x00,
         aggothernonce[0..56],
@@ -662,7 +698,7 @@ noinline fn detPrepareNonces(
     try detNonceHalf(
         &masked_sk,
         aggothernonce,
-        std.mem.asBytes(keyagg_ctx),
+        agg_pubkey,
         digest,
         0x01,
         aggothernonce[56..112],
@@ -674,19 +710,24 @@ noinline fn detPrepareNonces(
 
 /// Stateless last-signer MuSig2* signing (BIP-0327 `DeterministicSign`).
 ///
-/// Derives `(k1, k2)` deterministically (or hedged with optional 32-byte
-/// `aux_rand`, where `null` has the same effect on the nonce values as
-/// 32 zero bytes) from `sk`, `aggothernonce` (all co-signers' aggregated nonce,
-/// decoded via `cpoint_ext` so identity components are accepted), `keyagg_ctx`,
-/// and `digest`, then returns `(pubnonce, partial_sig)` without persistent
+/// Recomputes the `KeyAggContext` internally from the ordered `pubkeys` and
+/// plain additive `tweaks` (eliminating any untrusted cached-context forgery
+/// surface), verifies that `derivePublicKey(sk)` appears in `pubkeys`, derives
+/// `(k1, k2)` deterministically (or hedged with optional 32-byte `aux_rand`,
+/// where `null` has the same effect on the nonce values as 32 zero bytes) from
+/// `sk`, `aggothernonce` (all co-signers' aggregated nonce, decoded via
+/// `cpoint_ext` so identity components are accepted), `agg_pubkey`, and
+/// `digest`, and returns `(pubnonce, partial_sig)` without persistent
 /// `SecNonce` state or RNG.
 ///
 /// Wipes all secret intermediates (`x`, `effective_aux`, `mask`, `masked_sk`,
-/// `k1`, `k2`, and temporary `SecNonce`) via `defer` on all exit paths.
+/// `k1`, `k2`, `tweak_acc`, and temporary `SecNonce`) via `defer` on all exit
+/// paths.
 pub fn deterministicSign(
     sk: decaf448.SecretKey,
     aggothernonce: AggNonce,
-    keyagg_ctx: KeyAggContext,
+    pubkeys: []const decaf448.PublicKey,
+    tweaks: []const decaf448.Tweak,
     digest: schnorr.Digest,
     aux_rand: ?schnorr.AuxRand,
 ) Error!DeterministicSignResult {
@@ -696,7 +737,8 @@ pub fn deterministicSign(
         &out.partial_sig,
         &sk,
         &aggothernonce,
-        &keyagg_ctx,
+        pubkeys,
+        tweaks,
         &digest,
         if (aux_rand) |*a| a else null,
     );
@@ -1061,10 +1103,15 @@ pub const raw = struct {
         out_psig: *PartialSignature,
         sk: *const decaf448.SecretKey,
         aggothernonce: *const AggNonce,
-        keyagg_ctx: *const KeyAggContext,
+        pubkeys: []const decaf448.PublicKey,
+        tweaks: []const decaf448.Tweak,
         digest: *const schnorr.Digest,
         aux_rand: ?*const schnorr.AuxRand,
     ) Error!void {
+        var keyagg_ctx: KeyAggContext = undefined;
+        try buildKeyAggContextInto(&keyagg_ctx, pubkeys, tweaks);
+        defer std.crypto.secureZero(u8, &keyagg_ctx.tweak_acc);
+
         var secnonce: SecNonce = .{
             .k1 = @splat(0),
             .k2 = @splat(0),
@@ -1076,7 +1123,8 @@ pub const raw = struct {
         try detPrepareNonces(
             sk,
             aggothernonce,
-            keyagg_ctx,
+            pubkeys,
+            &keyagg_ctx.agg_pubkey,
             digest,
             aux_rand,
             &secnonce,
@@ -1085,7 +1133,8 @@ pub const raw = struct {
         );
 
         var session: Session = undefined;
-        try sessionInitInto(&session, keyagg_ctx, &aggnonce, digest);
+        defer std.crypto.secureZero(u8, &session.keyagg_ctx.tweak_acc);
+        try sessionInitInto(&session, &keyagg_ctx, &aggnonce, digest);
         try partialSignConsume(out_psig, &secnonce, sk, &session);
     }
 };
@@ -1889,8 +1938,11 @@ test "deterministicSign transcript, null == zero aux_rand, multi-signer, and ide
     const pk3 = try decaf448.derivePublicKey(sk3);
     const digest: schnorr.Digest = fillPattern(32, 83, 21);
 
-    const ctx0 = try keyAgg(&.{ pk1, pk2, pk3 });
-    const ctx = try applyTweak(ctx0, testTweak(55));
+    const pks = [_]decaf448.PublicKey{ pk1, pk2, pk3 };
+    const tw55 = testTweak(55);
+    const tweaks = [_]decaf448.Tweak{tw55};
+    const ctx0 = try keyAgg(&pks);
+    const ctx = try applyTweak(ctx0, tw55);
 
     // Signers 1 & 2 generate normal nonces and aggregate aggothernonce.
     var np1 = try nonceGen(fillPattern(32, 29, 3), pk1, .{ .sk = sk1 });
@@ -1902,9 +1954,9 @@ test "deterministicSign transcript, null == zero aux_rand, multi-signer, and ide
     // Signer 3 runs deterministicSign with null vs zero aux_rand vs non-zero aux_rand.
     const zero_aux: schnorr.AuxRand = @splat(0);
     const non_zero_aux: schnorr.AuxRand = fillPattern(32, 47, 13);
-    const res_null = try deterministicSign(sk3, agg_other, ctx, digest, null);
-    const res_zero = try deterministicSign(sk3, agg_other, ctx, digest, zero_aux);
-    const res_hedged = try deterministicSign(sk3, agg_other, ctx, digest, non_zero_aux);
+    const res_null = try deterministicSign(sk3, agg_other, &pks, &tweaks, digest, null);
+    const res_zero = try deterministicSign(sk3, agg_other, &pks, &tweaks, digest, zero_aux);
+    const res_hedged = try deterministicSign(sk3, agg_other, &pks, &tweaks, digest, non_zero_aux);
 
     try testing.expectEqual(res_null, res_zero);
     try testing.expect(!std.mem.eql(u8, &res_null.pubnonce, &res_hedged.pubnonce));
@@ -1960,7 +2012,7 @@ test "deterministicSign transcript, null == zero aux_rand, multi-signer, and ide
         const id_agg_other = try nonceAgg(&.{ np1.pubnonce, pn2_opp });
         try testing.expectEqual(@as(AggNonce, @splat(0)), id_agg_other);
 
-        const res3 = try deterministicSign(sk3, id_agg_other, ctx, digest, null);
+        const res3 = try deterministicSign(sk3, id_agg_other, &pks, &tweaks, digest, null);
         const aggnonce = try nonceAgg(&.{ np1.pubnonce, pn2_opp, res3.pubnonce });
         try testing.expectEqual(res3.pubnonce, aggnonce);
         const session = try sessionInit(ctx, aggnonce, digest);
@@ -1978,28 +2030,56 @@ test "deterministicSign transcript, null == zero aux_rand, multi-signer, and ide
         try schnorr.verify(ctx.agg_pubkey, digest, sig);
     }
 
-    // Single-signer (u = 1) deterministicSign with all-zero aggothernonce produces a valid signature.
+    // Single-signer (u = 1) deterministicSign with all-zero aggothernonce (tweaked & untweaked).
     {
-        const ctx_single = try applyTweak(try keyAgg(&.{pk1}), testTweak(66));
-        const res1 = try deterministicSign(sk1, @splat(0), ctx_single, digest, null);
+        const tw66 = testTweak(66);
+        const ctx_single = try applyTweak(try keyAgg(&.{pk1}), tw66);
+        const res1 = try deterministicSign(sk1, @splat(0), &.{pk1}, &.{tw66}, digest, null);
         const sess1 = try sessionInit(ctx_single, res1.pubnonce, digest);
         try partialVerify(res1.partial_sig, res1.pubnonce, pk1, sess1);
         const sig1 = try partialSigAgg(&.{res1.partial_sig}, sess1);
         try schnorr.verify(ctx_single.agg_pubkey, digest, sig1);
+
+        const ctx_untweaked = try keyAgg(&.{pk1});
+        const res_untweaked = try deterministicSign(sk1, @splat(0), &.{pk1}, &.{}, digest, null);
+        const sess_untweaked = try sessionInit(ctx_untweaked, res_untweaked.pubnonce, digest);
+        try partialVerify(res_untweaked.partial_sig, res_untweaked.pubnonce, pk1, sess_untweaked);
+        const sig_untweaked = try partialSigAgg(&.{res_untweaked.partial_sig}, sess_untweaked);
+        try schnorr.verify(ctx_untweaked.agg_pubkey, digest, sig_untweaked);
     }
 
-    // Error rejections in deterministicSign.
-    try testing.expectError(error.InvalidSecretKey, deterministicSign(scalar_zero, agg_other, ctx, digest, null));
-    try testing.expectError(error.InvalidSecretKey, deterministicSign(scalar_l, agg_other, ctx, digest, null));
-    var bad_ctx = ctx;
-    bad_ctx.agg_pubkey = scalar_zero;
-    try testing.expectError(error.InvalidContext, deterministicSign(sk3, agg_other, bad_ctx, digest, null));
+    // Distinct pubkey orderings or tweaks produce distinct deterministic nonces (no context-forgery surface).
+    {
+        const pks_reordered = [_]decaf448.PublicKey{ pk2, pk1, pk3 };
+        const res_reordered = try deterministicSign(sk3, agg_other, &pks_reordered, &tweaks, digest, null);
+        try testing.expect(!std.mem.eql(u8, &res_null.pubnonce, &res_reordered.pubnonce));
+        try testing.expect(!std.mem.eql(u8, &res_null.partial_sig, &res_reordered.partial_sig));
+
+        const res_untweaked = try deterministicSign(sk3, agg_other, &pks, &.{}, digest, null);
+        try testing.expect(!std.mem.eql(u8, &res_null.pubnonce, &res_untweaked.pubnonce));
+    }
+
+    // Error rejections in deterministicSign (invalid sk, non-member sk, empty/invalid pubkeys, invalid/cancelling tweaks, invalid aggothernonce).
+    try testing.expectError(error.InvalidSecretKey, deterministicSign(scalar_zero, agg_other, &pks, &tweaks, digest, null));
+    try testing.expectError(error.InvalidSecretKey, deterministicSign(scalar_l, agg_other, &pks, &tweaks, digest, null));
+    try testing.expectError(error.InvalidSecretKey, deterministicSign(sk3, agg_other, &.{ pk1, pk2 }, &tweaks, digest, null));
+    try testing.expectError(error.InvalidSignerCount, deterministicSign(sk3, agg_other, &.{}, &tweaks, digest, null));
+    try testing.expectError(error.InvalidPublicKey, deterministicSign(sk3, agg_other, &.{ scalar_zero, pk3 }, &tweaks, digest, null));
+    try testing.expectError(error.InvalidPublicKey, deterministicSign(sk3, agg_other, &.{ invalid_elem_non_square, pk3 }, &tweaks, digest, null));
+    try testing.expectError(error.InvalidTweak, deterministicSign(sk3, agg_other, &pks, &.{scalar_l}, digest, null));
+    {
+        const single_ctx = try keyAgg(&.{pk1});
+        const a1 = keyAggCoeff(&single_ctx, &pk1);
+        const s1 = try decaf448.Scalar.fromBytesCanonical(sk1);
+        const cancel_tweak = a1.mul(s1).neg().toBytes();
+        try testing.expectError(error.DerivationFailed, deterministicSign(sk1, @splat(0), &.{pk1}, &.{cancel_tweak}, digest, null));
+    }
     var bad_other = agg_other;
     bad_other[0..56].* = invalid_elem_non_canonical;
-    try testing.expectError(error.InvalidNonce, deterministicSign(sk3, bad_other, ctx, digest, null));
+    try testing.expectError(error.InvalidNonce, deterministicSign(sk3, bad_other, &pks, &tweaks, digest, null));
     bad_other = agg_other;
     bad_other[56..112].* = invalid_elem_negative_lsb;
-    try testing.expectError(error.InvalidNonce, deterministicSign(sk3, bad_other, ctx, digest, null));
+    try testing.expectError(error.InvalidNonce, deterministicSign(sk3, bad_other, &pks, &tweaks, digest, null));
 }
 
 test "64-bit upper length guards reject > maxInt(u32) slices before dereferencing" {
@@ -2030,6 +2110,11 @@ test "64-bit upper length guards reject > maxInt(u32) slices before dereferencin
     const huge_extra: []const u8 = dummy_extra[0..1].ptr[0..over_u32];
     try testing.expectError(error.InvalidExtraInput, nonceGen(rand, pk, .{ .extra_in = huge_extra }));
     try testing.expectError(error.InvalidExtraInput, counterNonceGen(0, sk, pk, null, null, huge_extra));
+
+    const dummy_tw: [1]decaf448.Tweak = .{@splat(0)};
+    const huge_tweaks: []const decaf448.Tweak = dummy_tw[0..1].ptr[0..over_u32];
+    try testing.expectError(error.InvalidSignerCount, deterministicSign(sk, @splat(0), huge_pks, &.{}, fillPattern(32, 23, 5), null));
+    try testing.expectError(error.InvalidTweak, deterministicSign(sk, @splat(0), &.{pk}, huge_tweaks, fillPattern(32, 23, 5), null));
 }
 
 test "constant-time taint check across nonceGen, counterNonceGen, partialSign, and deterministicSign" {
@@ -2042,7 +2127,10 @@ test "constant-time taint check across nonceGen, counterNonceGen, partialSign, a
     const pk2 = try decaf448.derivePublicKey(sk2);
     const pk3 = try decaf448.derivePublicKey(sk3);
     const digest: schnorr.Digest = fillPattern(32, 97, 29);
-    const ctx = try applyTweak(try keyAgg(&.{ pk1, pk2, pk3 }), testTweak(77));
+    const pks = [_]decaf448.PublicKey{ pk1, pk2, pk3 };
+    const tw77 = testTweak(77);
+    const tweaks = [_]decaf448.Tweak{tw77};
+    const ctx = try applyTweak(try keyAgg(&pks), tw77);
 
     var rand1: SessionRand = fillPattern(32, 53, 11);
     var aux3: schnorr.AuxRand = fillPattern(32, 71, 17);
@@ -2051,7 +2139,7 @@ test "constant-time taint check across nonceGen, counterNonceGen, partialSign, a
     var ref_np1 = try nonceGen(rand1, pk1, .{ .sk = sk1, .aggpk = ctx.agg_pubkey, .digest = digest });
     var ref_np2 = try counterNonceGen(7, sk2, pk2, ctx.agg_pubkey, digest, "ctr");
     const ref_agg_other = try nonceAgg(&.{ ref_np1.pubnonce, ref_np2.pubnonce });
-    const ref_det3 = try deterministicSign(sk3, ref_agg_other, ctx, digest, aux3);
+    const ref_det3 = try deterministicSign(sk3, ref_agg_other, &pks, &tweaks, digest, aux3);
     const ref_aggnonce = try nonceAgg(&.{ ref_np1.pubnonce, ref_np2.pubnonce, ref_det3.pubnonce });
     const ref_session = try sessionInit(ctx, ref_aggnonce, digest);
     const ref_psig1 = try partialSign(&ref_np1.secnonce, sk1, ref_session);
@@ -2076,7 +2164,7 @@ test "constant-time taint check across nonceGen, counterNonceGen, partialSign, a
     ts.declassify(&np2.pubnonce);
 
     const agg_other = try nonceAgg(&.{ np1.pubnonce, np2.pubnonce });
-    var det3 = try deterministicSign(sk3, agg_other, ctx, digest, aux3);
+    var det3 = try deterministicSign(sk3, agg_other, &pks, &tweaks, digest, aux3);
     ts.declassify(&det3.pubnonce);
     ts.declassify(&det3.partial_sig);
 

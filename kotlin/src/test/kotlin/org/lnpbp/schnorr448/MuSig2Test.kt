@@ -282,14 +282,21 @@ class MuSig2Test {
 
             val aggOther = nonceAgg(listOf(pnCtr, pn1))
 
-            val (pn2Null, psig2Null) = deterministicSign(signers[2].first, aggOther, ctx, digest, null)
-            val (pn2Zero, psig2Zero) = deterministicSign(signers[2].first, aggOther, ctx, digest, ByteArray(32))
+            val (pn2Null, psig2Null) = deterministicSign(signers[2].first, aggOther, pks, emptyList(), digest, null)
+            val (pn2Zero, psig2Zero) = deterministicSign(signers[2].first, aggOther, pks, emptyList(), digest, ByteArray(32))
             assertEquals(pn2Zero, pn2Null)
             assertEquals(psig2Zero, psig2Null)
 
             val aux = fillPattern(32, 59, 9)
-            val (pn2Hedged, psig2Hedged) = deterministicSign(signers[2].first, aggOther, ctx, digest, aux)
+            val (pn2Hedged, psig2Hedged) = deterministicSign(signers[2].first, aggOther, pks, emptyList(), digest, aux)
             assertNotEquals(pn2Null, pn2Hedged)
+
+            assertFailsWith<Schnorr448Exception.InvalidSignerCount> {
+                deterministicSign(signers[2].first, aggOther, emptyList(), emptyList(), digest, null)
+            }
+            assertFailsWith<Schnorr448Exception.InvalidSecretKey> {
+                deterministicSign(signers[2].first, aggOther, pks.subList(0, 2), emptyList(), digest, null)
+            }
 
             val aggnonce = nonceAgg(listOf(pnCtr, pn1, pn2Hedged))
             val session = ctx.startSession(aggnonce, digest)
@@ -303,15 +310,24 @@ class MuSig2Test {
             val sig = session.aggregatePartialSigs(listOf(psig0, psig1, psig2Hedged))
             verify(ctx.aggregatePublicKey(), digest, sig)
 
-            // Single-signer deterministicSign accepts all-zero identity AggNonce (`cpoint_ext`).
-            val singleCtx = KeyAggContext.aggregate(listOf(signers[0].second))
-            val idAgg = AggNonce.fromBytes(ByteArray(AGGNONCE_LEN))
-            val (pnSingle, psigSingle) = deterministicSign(signers[0].first, idAgg, singleCtx, digest, null)
-            val singleAgg = nonceAgg(listOf(pnSingle))
-            val singleSession = singleCtx.startSession(singleAgg, digest)
-            singleSession.partialVerify(psigSingle, pnSingle, signers[0].second)
-            val singleSig = singleSession.aggregatePartialSigs(listOf(psigSingle))
-            verify(singleCtx.aggregatePublicKey(), digest, singleSig)
+            // Single-signer deterministicSign accepts all-zero identity AggNonce (`cpoint_ext`) and tweaks.
+            Tweak.fromWideBytes(fillPattern(112, 43, 7)).use { tw ->
+                val singleCtx = KeyAggContext.aggregate(listOf(signers[0].second)).applyTweak(tw)
+                val idAgg = AggNonce.fromBytes(ByteArray(AGGNONCE_LEN))
+                val (pnSingle, psigSingle) = deterministicSign(
+                    signers[0].first,
+                    idAgg,
+                    listOf(signers[0].second),
+                    listOf(tw),
+                    digest,
+                    null,
+                )
+                val singleAgg = nonceAgg(listOf(pnSingle))
+                val singleSession = singleCtx.startSession(singleAgg, digest)
+                singleSession.partialVerify(psigSingle, pnSingle, signers[0].second)
+                val singleSig = singleSession.aggregatePartialSigs(listOf(psigSingle))
+                verify(singleCtx.aggregatePublicKey(), digest, singleSig)
+            }
         } finally {
             signers.forEach { it.first.close() }
         }

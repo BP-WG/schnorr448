@@ -247,7 +247,12 @@ test('musig2_profile_four_signers_three_tweaks_and_all_nonce_modes', () => {
   const others = nonceAgg([pn0, pn1, pn2]);
   assert.deepEqual(others.toBytes(), fixture(112, 'others'));
 
-  const [pn3, part3] = deterministicSign(sks[3], others, ctx, digest, null);
+  const tweaks = [
+    Tweak.fromBytes(le56(GROUP_ORDER - 1n)),
+    Tweak.fromBytes(le56(8n)),
+    Tweak.fromBytes(fixture(56, 'child_tweak')),
+  ];
+  const [pn3, part3] = deterministicSign(sks[3], others, pks, tweaks, digest, null);
   const nonces = [pn0, pn1, pn2, pn3];
   for (let i = 0; i < 4; i++) {
     assert.deepEqual(nonces[i].toBytes(), fixture(112, `pubnonce${i}`));

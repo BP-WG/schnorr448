@@ -380,8 +380,12 @@ internal object Schnorr448Ffi {
             ADDRESS,
             ADDRESS,
             ADDRESS,
+            C_SIZE_T,
+            ADDRESS,
+            C_SIZE_T,
             ADDRESS,
             ADDRESS,
+            sizeTArgIndices = intArrayOf(5, 7),
         )
 
     // ------------------------------------------------------------------------
@@ -599,7 +603,10 @@ internal object Schnorr448Ffi {
         outPsig: MemorySegment,
         sk: MemorySegment,
         aggothernonce: MemorySegment,
-        keyaggCtx: MemorySegment,
+        pubkeys: MemorySegment,
+        pubkeyCount: Long,
+        tweaks: MemorySegment,
+        tweakCount: Long,
         digest: MemorySegment,
         auxRand: MemorySegment,
     ): Int = MH_schnorr448_musig2_deterministic_sign.invokeExact(
@@ -607,7 +614,10 @@ internal object Schnorr448Ffi {
         outPsig,
         sk,
         aggothernonce,
-        keyaggCtx,
+        pubkeys,
+        pubkeyCount,
+        tweaks,
+        tweakCount,
         digest,
         auxRand,
     ) as Int

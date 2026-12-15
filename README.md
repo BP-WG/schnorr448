@@ -9,7 +9,7 @@ This library uses its own Decaf448 signature, key derivation and multisignature 
 
 Designed for security-critical systems, hardware wallets, and bare-metal embedded targets:
 
-- **Small & auditable**: 1,621 non-comment lines of production Zig across 6 focused files (plus 183 non-comment lines in `include/schnorr448.h`) — readable end-to-end by a single human reviewer, with all field, scalar, curve, group encoding, key validation, and homomorphic tweak math delegated to `decaf448.zig`.
+- **Small & auditable**: 1,671 non-comment lines of production Zig across 6 focused files (plus 186 non-comment lines in `include/schnorr448.h`) — readable end-to-end by a single human reviewer, with all field, scalar, curve, group encoding, key validation, and homomorphic tweak math delegated to `decaf448.zig`.
 - **Zero `libc`, zero allocator**: Pure freestanding Zig (`Zig 0.17.1`), fixed-size stack structs, no OS syscalls, no heap allocation, no OS RNG, and a single pinned git-submodule dependency (`deps/decaf448.zig`).
 - **Wide scalar expansion** takes the first 112 bytes of four domain-separated SHA-256 or HMAC-SHA256 blocks and reduces the little-endian integer modulo $\ell$. This profile uses a wider input than the 64-byte example in RFC 9496 §5.4.
 - **MuSig2 aggregation** produces the same 112-byte `(R || s)` format as single-signer signatures. Verify the result with `schnorr448_verify` or `schnorr448::verify`. The library supports plain additive tweaks, watch-only child derivation, partial verification, counter-mode nonces and a stateless last signer.
@@ -65,7 +65,7 @@ All protocol hashes use 12 pairwise-distinct domain-separation tags centralized 
 
 The protocol adapts [BIP 327](https://github.com/bitcoin/bips/blob/master/bip-0327.mediawiki) to full, canonical Decaf448 encodings. Only plain additive tweaks are supported. The x-only parity state in BIP 327 has no role here.
 
-Each signer should build its own context from the agreed ordered keys and tweaks, check its membership, and match every nonce and partial to its signer. Treat `KeyAggContext` and `Session` as local caches. Their field encodings alone cannot authenticate a participant list or a session.
+Each signer should build its own context from the agreed ordered keys and tweaks, check its membership, and match every nonce and partial to its signer. Treat `KeyAggContext` and `Session` strictly as local caches and never deserialize or accept them from an untrusted party — their field encodings alone cannot authenticate a participant list or a session.
 
 - **Key Sorting (`sortPubkeys`) & Aggregation (`keyAgg`)**:
   - `sortPubkeys` sorts $1 \le u < 2^{32}$ public keys in-place in ascending unsigned lexicographical byte order with zero allocation.
@@ -82,7 +82,7 @@ Each signer should build its own context from the agreed ordered keys and tweaks
   - `partialSign` copies `*SecNonce` to a `defer`-wiped stack local and **immediately wipes the caller's `*SecNonce`** before any fallible check (in C, even if another required pointer is `NULL`). Checks `derivePublicKey(sk) == secnonce.pk` in constant time, computes $s_i = (k_1 + b \cdot k_2 + e \cdot a_i \cdot x_i) \bmod \ell$, and performs BIP-0327 footnote-13 fault-detection self-verification $s_i \cdot G = (k_1 \cdot G) + b \cdot (k_2 \cdot G) + (e \cdot a_i) \cdot P_i$ before returning.
   - `partialVerify` verifies $s_i \cdot G = (R_{i,1} + b \cdot R_{i,2}) + (e \cdot a_i) \cdot P_i$ for identifiable aborts.
   - `partialSigAgg` sums $s = (\sum s_i + e \cdot \text{tacc}) \bmod \ell$ and outputs the library's 112-byte `(R || s)` verifiable directly by `schnorr448_verify`.
-  - `deterministicSign` masks `sk` via `expandTagged56(musig_aux, aux_rand orelse zero32)`, expands $k_1, k_2$ under `musig_det_nonce` over `masked_sk || aggothernonce || Q || digest || idx` (accepting identity components in `aggothernonce` via `cpoint_ext`), forms `pubnonce` and `aggnonce`, initializes `Session`, and delegates to `partialSign`.
+  - `deterministicSign` recomputes `KeyAggContext` internally from the ordered `pubkeys` and plain additive `tweaks`, verifies signer membership (`derivePublicKey(sk)` in `pubkeys`) without early exit, masks `sk` via `expandTagged56(musig_aux, aux_rand orelse zero32)`, expands $k_1, k_2$ under `musig_det_nonce` over `masked_sk || aggothernonce || Q || digest || idx` (accepting identity components in `aggothernonce` via `cpoint_ext`), forms `pubnonce` and `aggnonce`, initializes `Session`, and delegates to `partialSign`.
 
 ---
 
@@ -101,13 +101,13 @@ deps/decaf448.zig/include/decaf448.h ──────────────�
 | File | Prod Lines | Prod SLOC* | Purpose |
 | --- | ---: | ---: | --- |
 | `src/hash.zig` | 154 | 110 | 12 domain tags, comptime-prehashed tagged SHA-256, 112-byte expansion, zeroizing RFC 2104 HMAC-SHA256 |
-| `src/schnorr.zig` | 128 | 53 | Hedged deterministic 112-byte `(R \|\| s)` `sign` and strict non-malleable `verify` |
+| `src/schnorr.zig` | 130 | 54 | Hedged deterministic 112-byte `(R \|\| s)` `sign` and strict non-malleable `verify` |
 | `src/bip32.zig` | 212 | 105 | `masterFromSeed`, `toExtendedPublic`, `deriveChildSecret`, `deriveChildPublic`, `deriveChildPublicWithTweak` |
-| `src/musig2.zig` | 1,091 | 732 | Cached-context MuSig2* multi-signatures, tweaking, blame, counter & stateless modes |
+| `src/musig2.zig` | 1,140 | 765 | Cached-context MuSig2* multi-signatures, tweaking, blame, counter & stateless modes |
 | `src/root.zig` | 114 | 45 | Pure-Zig public module re-exports (zero C `export fn` symbols) |
-| `src/c_api.zig` | 823 | 576 | 18 `callconv(.c)` `schnorr448_*` exports, ABI layout assertions, null & aliasing guards, secret wiping |
-| `include/schnorr448.h` | 649 | 183 | Freestanding C99/C11/C++ header (`<stddef.h>`, `<stdint.h>`, `"decaf448.h"` only) |
-| **Total (`src/*.zig`)** | **2,522** | **1,621** | *(Plus inline unit, RFC 4231, MuSig2*, C ABI parity, and taint tests)* |
+| `src/c_api.zig` | 844 | 592 | 18 `callconv(.c)` `schnorr448_*` exports, ABI layout assertions, null & aliasing guards, secret wiping |
+| `include/schnorr448.h` | 663 | 186 | Freestanding C99/C11/C++ header (`<stddef.h>`, `<stdint.h>`, `"decaf448.h"` only) |
+| **Total (`src/*.zig`)** | **2,594** | **1,671** | *(Plus inline unit, RFC 4231, MuSig2*, C ABI parity, and taint tests)* |
 
 *\*Non-comment, non-blank production source lines (excluding inline `test` sections).*
 
@@ -304,7 +304,7 @@ int musig2_two_of_two(
     if (rc != SCHNORR448_OK) return rc;
 
     if ((rc = schnorr448_musig2_nonce_agg(&agg_other, &pns[0], 1)) == SCHNORR448_OK)
-        rc = schnorr448_musig2_deterministic_sign(&pns[1], &psigs[1], sk1, &agg_other, &ctx, digest, NULL);
+        rc = schnorr448_musig2_deterministic_sign(&pns[1], &psigs[1], sk1, &agg_other, pks, 2, NULL, 0, digest, NULL);
     if (rc == SCHNORR448_OK)
         rc = schnorr448_musig2_nonce_agg(&aggnonce, pns, 2);
     if (rc == SCHNORR448_OK)
@@ -385,7 +385,7 @@ pub fn musig2_example(
         },
     )?;
     let agg_other = musig2::nonce_agg(&[pn0])?;
-    let (pn1, psig1) = musig2::deterministic_sign(sk1, &agg_other, &ctx, digest, None)?;
+    let (pn1, psig1) = musig2::deterministic_sign(sk1, &agg_other, &pks, &[tweak], digest, None)?;
 
     let aggnonce = musig2::nonce_agg(&[pn0, pn1])?;
     let session = ctx.start_session(&aggnonce, digest)?;
@@ -459,7 +459,7 @@ Check these five high-risk areas line-by-line:
 5. **HMAC scalar expansion (`expandHmacToScalar`)**:
    - Confirm 1-based counters `1..4` over `HMAC-SHA256(prk, domain || counter)`, taking `buf[0..112]` into `Scalar.fromBytesWide`, and `defer std.crypto.secureZero(u8, &buf)`.
 
-#### Phase 2 — Hedged Deterministic Schnorr Signatures: `src/schnorr.zig` (53 SLOC)
+#### Phase 2 — Hedged Deterministic Schnorr Signatures: `src/schnorr.zig` (54 SLOC)
 
 Check these six cryptographic invariants line-by-line:
 
@@ -480,7 +480,7 @@ Check these five invariants line-by-line:
 4. **Hardened public rejection**: Confirm `index >= HARDENED_BIT` returns `error.HardenedPublicDerivation`.
 5. **Constant-time & secret wiping**: Confirm branches depend strictly on public `index` and all `prk`, `sk_scalar`, `tweak`, and `tweak_bytes` buffers are wiped via `defer`.
 
-#### Phase 4 — MuSig2* Multi-Signatures: `src/musig2.zig` (732 SLOC)
+#### Phase 4 — MuSig2* Multi-Signatures: `src/musig2.zig` (765 SLOC)
 
 Check these eight high-risk MuSig2* invariants line-by-line:
 
@@ -505,15 +505,15 @@ Check these eight high-risk MuSig2* invariants line-by-line:
    - Confirm `partialSign` verifies $s_i \cdot G = (k_1 \cdot G) + b \cdot (k_2 \cdot G) + (e \cdot a_i) \cdot P_i$ before returning `s_i`.
 7. Check compatibility with this library’s Schnorr verifier.
    - Confirm `sessionInit` reuses `tags.schnorr_challenge` over exact `R || agg_pubkey || digest` and `partialSigAgg` outputs `final_nonce || (sum(s_i) + e * tacc) mod l`.
-8. Check `deterministicSign` hedging and zeroization.
-   - Confirm that a missing `aux_rand` and 32 zero bytes give identical public nonces and partial signatures, and verify cleanup of sensitive local buffers.
+8. Check `deterministicSign` BIP-0327 context recomputation, membership, hedging, and zeroization.
+   - Confirm `deterministicSign` recomputes `KeyAggContext` internally from `(pubkeys, tweaks)` (never accepting a pre-built cached context), verifies `derivePublicKey(sk)` appears in `pubkeys` without early exit, produces identical public nonces and partial signatures for `aux_rand == null` and `[0; 32]`, and wipes all sensitive local buffers (`x`, `effective_aux`, `mask`, `masked_sk`, `k1`, `k2`, `tweak_acc`, temporary `SecNonce`).
 
 #### Phase 5 — Pure-Zig Module Boundary: `src/root.zig` (45 SLOC)
 
 1. Confirm **zero** `export fn` or `extern` declarations so importing `"schnorr448"` never injects C ABI symbols into downstream binaries.
 2. Confirm unified `Error = schnorr.Error || bip32.Error || musig2.Error` and all re-exported types and functions match `schnorr.zig`, `bip32.zig`, and `musig2.zig`.
 
-#### Phase 6 — C ABI, Header Parity & Aliasing Safety: `include/schnorr448.h` (183 SLOC) & `src/c_api.zig` (576 SLOC)
+#### Phase 6 — C ABI, Header Parity & Aliasing Safety: `include/schnorr448.h` (186 SLOC) & `src/c_api.zig` (592 SLOC)
 
 1. **Freestanding header hygiene (`include/schnorr448.h`)**:
    - Confirm only `<stddef.h>`, `<stdint.h>`, and `"decaf448.h"` are included, wrapped in `#ifndef SCHNORR448_H` and `extern "C"`.
@@ -525,7 +525,7 @@ Check these eight high-risk MuSig2* invariants line-by-line:
    - Confirm `statusFromError(err: root.Error)` exhaustively maps all 13 `root.Error` variants.
 3. **Null-pointer discipline & unconditional `secnonce` wipe**:
    - Confirm every required pointer parameter is nullable (`?*`) and returns `SCHNORR448_ERR_NULL_PTR` before mutating outputs.
-   - Confirm `extra_in == NULL` succeeds iff `extra_in_len == 0` (and returns `SCHNORR448_ERR_NULL_PTR` when `extra_in_len > 0`); array pointers (`seed`, `pubkeys`, `pubnonces`, `psigs`) always reject `NULL` regardless of count.
+   - Confirm `extra_in == NULL` succeeds iff `extra_in_len == 0` (and returns `SCHNORR448_ERR_NULL_PTR` when `extra_in_len > 0`) and `tweaks == NULL` in `schnorr448_musig2_deterministic_sign` succeeds iff `tweak_count == 0`; array pointers (`seed`, `pubkeys`, `pubnonces`, `psigs`) always reject `NULL` regardless of count.
    - Confirm `schnorr448_musig2_partial_sign` unconditionally wipes non-NULL `secnonce` even when `out_psig`, `sk`, or `session` is `NULL`.
 4. **In-place aliasing, error atomicity & wiping**:
    - Confirm every output-writing function stages inputs/outputs on the stack before writing `out.*` and wipes all staged secrets (`sk`, `chain_code`, `aux_rand`, `session_rand`, `tweak`, `secnonce`) via `defer`.
@@ -534,7 +534,7 @@ Check these eight high-risk MuSig2* invariants line-by-line:
 
 1. Confirm `libschnorr448.a` and `check-embedded` use `.link_libc = false` and are rooted at `src/c_api.zig` (while the public Zig module `schnorr448` is rooted at `src/root.zig`).
 2. Confirm `dual_lib_tests` in `build.zig` links **both** `libdecaf448.a` and `libschnorr448.a` through translated headers and exercises BIP-32 tweak + MuSig2* + `schnorr448_verify`.
-3. Confirm `PublicKey` and all `rust/schnorr448/src/musig2.rs` newtypes are `#[repr(transparent)]` with compile-time layout assertions, `SecNonce` is single-use across all language wrappers (move-only in Rust and Swift `~Copyable`; unconditionally zeroized and invalidated in Kotlin, Python, and JavaScript) and wipes on drop/close/finalization, and empty slices never pass dangling pointers across FFI.
+3. Confirm `PublicKey`, `Tweak`, and all `rust/schnorr448/src/musig2.rs` newtypes are `#[repr(transparent)]` with compile-time layout assertions, `SecNonce` is single-use across all language wrappers (move-only in Rust and Swift `~Copyable`; unconditionally zeroized and invalidated in Kotlin, Python, and JavaScript) and wipes on drop/close/finalization, and empty slices never pass dangling pointers across FFI.
 
 ---
 
@@ -732,6 +732,11 @@ with tempfile.TemporaryDirectory() as td:
         ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
         ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t,
     ]
+    lib.schnorr448_musig2_deterministic_sign.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t,
+        ctypes.c_void_p, ctypes.c_void_p,
+    ]
     xprv = ctypes.create_string_buffer(88)
     assert lib.schnorr448_bip32_master_from_seed(xprv, seed, len(seed)) == 0
     assert lib.schnorr448_bip32_derive_xprv(xprv, xprv, 0x80000000 | 44) == 0
@@ -756,7 +761,7 @@ with tempfile.TemporaryDirectory() as td:
     c_other = ctypes.create_string_buffer(112)
     assert lib.schnorr448_musig2_nonce_agg(c_other, c_pn0.raw + c_pn1.raw, 2) == 0
     c_pn2 = ctypes.create_string_buffer(112); c_psig2 = ctypes.create_string_buffer(56)
-    assert lib.schnorr448_musig2_deterministic_sign(c_pn2, c_psig2, c_sk2, c_other, ctx, digest, aux) == 0
+    assert lib.schnorr448_musig2_deterministic_sign(c_pn2, c_psig2, c_sk2, c_other, b"".join(pks), 3, c_tw, 1, digest, aux) == 0
     c_agg = ctypes.create_string_buffer(112)
     assert lib.schnorr448_musig2_nonce_agg(c_agg, c_pn0.raw + c_pn1.raw + c_pn2.raw, 3) == 0
     c_ses = ctypes.create_string_buffer(368)

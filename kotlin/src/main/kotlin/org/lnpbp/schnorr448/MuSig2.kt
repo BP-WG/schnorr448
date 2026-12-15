@@ -767,10 +767,14 @@ fun nonceAgg(pubnonces: Array<PubNonce>): AggNonce = nonceAgg(pubnonces.asList()
 fun deterministicSign(
     sk: SecretKey,
     aggOtherNonce: AggNonce,
-    ctx: KeyAggContext,
+    pubkeys: List<PublicKey>,
+    tweaks: List<Tweak> = emptyList(),
     digest: ByteArray,
     auxRand: ByteArray? = null,
 ): Pair<PubNonce, PartialSignature> {
+    if (pubkeys.isEmpty()) {
+        throw Schnorr448Exception.InvalidSignerCount()
+    }
     requireExactLength(digest, DIGEST_LEN)
     if (auxRand != null) {
         requireExactLength(auxRand, AUX_RAND_LEN)
@@ -781,7 +785,35 @@ fun deterministicSign(
         val outPsigSeg = arena.allocate(SCHNORR448_MUSIG2_PSIG_LAYOUT)
         val skSeg = arena.stageBytes(DECAF448_SECKEY_LAYOUT, sk.rawBytes)
         val aggOtherSeg = arena.stageBytes(SCHNORR448_MUSIG2_AGGNONCE_LAYOUT, aggOtherNonce.rawBytes)
-        val ctxSeg = arena.stageBytes(SCHNORR448_MUSIG2_KEYAGG_CTX_LAYOUT, ctx.rawBytes)
+        val pksLayout = MemoryLayout.sequenceLayout(pubkeys.size.toLong(), DECAF448_PUBKEY_LAYOUT)
+        val pksSeg = arena.allocate(pksLayout)
+        for (i in pubkeys.indices) {
+            MemorySegment.copy(
+                pubkeys[i].rawBytes,
+                0,
+                pksSeg,
+                JAVA_BYTE,
+                i.toLong() * PUBLIC_KEY_LEN,
+                PUBLIC_KEY_LEN,
+            )
+        }
+        val tweaksSeg = if (tweaks.isNotEmpty()) {
+            val twLayout = MemoryLayout.sequenceLayout(tweaks.size.toLong(), DECAF448_TWEAK_LAYOUT)
+            val seg = arena.allocate(twLayout)
+            for (i in tweaks.indices) {
+                MemorySegment.copy(
+                    tweaks[i].rawBytes,
+                    0,
+                    seg,
+                    JAVA_BYTE,
+                    i.toLong() * TWEAK_LEN,
+                    TWEAK_LEN,
+                )
+            }
+            seg
+        } else {
+            MemorySegment.NULL
+        }
         val digestSeg = arena.stageBytes(SCHNORR448_DIGEST_LAYOUT, digest)
         val auxSeg = if (auxRand != null) {
             arena.stageBytes(SCHNORR448_AUX_RAND_LAYOUT, auxRand)
@@ -795,7 +827,10 @@ fun deterministicSign(
                 outPsigSeg,
                 skSeg,
                 aggOtherSeg,
-                ctxSeg,
+                pksSeg,
+                pubkeys.size.toLong(),
+                tweaksSeg,
+                tweaks.size.toLong(),
                 digestSeg,
                 auxSeg,
             )
@@ -806,10 +841,32 @@ fun deterministicSign(
                 PartialSignature(outPsigSeg.readBytes(PARTIAL_SIG_LEN))
         } finally {
             zeroize(skSeg)
-            zeroize(ctxSeg)
+            if (tweaksSeg != MemorySegment.NULL) {
+                zeroize(tweaksSeg)
+            }
             if (auxSeg != MemorySegment.NULL) {
                 zeroize(auxSeg)
             }
         }
     }
 }
+
+/**
+ * Stateless last-signer MuSig2* signing (BIP-0327 `DeterministicSign`) requiring no
+ * persistent [SecNonce] state or RNG.
+ */
+fun deterministicSign(
+    sk: SecretKey,
+    aggOtherNonce: AggNonce,
+    pubkeys: Array<PublicKey>,
+    tweaks: Array<Tweak> = emptyArray(),
+    digest: ByteArray,
+    auxRand: ByteArray? = null,
+): Pair<PubNonce, PartialSignature> = deterministicSign(
+    sk,
+    aggOtherNonce,
+    pubkeys.asList(),
+    tweaks.asList(),
+    digest,
+    auxRand,
+)

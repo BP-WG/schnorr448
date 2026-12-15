@@ -459,13 +459,31 @@ class Schnorr448FfiTest {
                 val pn2 = arena.allocate(SCHNORR448_MUSIG2_PUBNONCE_LAYOUT)
                 val psig2 = arena.allocate(SCHNORR448_MUSIG2_PSIG_LAYOUT)
                 assertEquals(
+                    SCHNORR448_ERR_NULL_PTR,
+                    Schnorr448Ffi.schnorr448_musig2_deterministic_sign(
+                        pn2,
+                        psig2,
+                        sortedSks.asSlice(112L, 56L),
+                        aggOther,
+                        sortedPks,
+                        3L,
+                        MemorySegment.NULL,
+                        1L,
+                        digest,
+                        aux2,
+                    ),
+                )
+                assertEquals(
                     SCHNORR448_OK,
                     Schnorr448Ffi.schnorr448_musig2_deterministic_sign(
                         pn2,
                         psig2,
                         sortedSks.asSlice(112L, 56L),
                         aggOther,
-                        ctx,
+                        sortedPks,
+                        3L,
+                        tw,
+                        1L,
                         digest,
                         aux2,
                     ),

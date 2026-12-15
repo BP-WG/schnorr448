@@ -496,7 +496,8 @@ export function nonceAgg(pubnonces: readonly PubNonce[]): AggNonce;
 export function deterministicSign(
   sk: SecretKey,
   aggOtherNonce: AggNonce,
-  ctx: KeyAggContext,
+  pubkeys: readonly PublicKey[],
+  tweaks: readonly Tweak[] | null | undefined,
   digest: Uint8Array,
   auxRand?: Uint8Array | null,
 ): DeterministicSignResult;

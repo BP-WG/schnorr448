@@ -49,7 +49,8 @@
  *   codes plus protocol codes -100 .. -109) on failure.
  * - Null safety: Passing NULL for any required pointer argument fails with
  *   SCHNORR448_ERR_NULL_PTR. Nullable arguments are explicitly annotated
- *   (aux_rand in schnorr448_sign and schnorr448_musig2_deterministic_sign;
+ *   (aux_rand and tweaks when tweak_count == 0 in
+ *   schnorr448_musig2_deterministic_sign; aux_rand in schnorr448_sign;
  *   sk, aggpk, digest, and extra_in when extra_in_len == 0 in
  *   schnorr448_musig2_nonce_gen; aggpk, digest, and extra_in when
  *   extra_in_len == 0 in schnorr448_musig2_counter_nonce_gen). Array pointers
@@ -155,8 +156,9 @@ typedef struct {
 /*
  * Cached MuSig2* key-aggregation context (200 bytes).
  * second_key is all zeros when all participant public keys are identical.
- * Build this context and the session locally from agreed inputs. The caller
- * checks membership and matches each signer to its nonce and partial.
+ * Build this context and the session locally from agreed inputs; never accept
+ * a serialized context or session from an untrusted party. The caller checks
+ * membership and matches each signer to its nonce and partial.
  */
 typedef struct {
     decaf448_pubkey_t agg_pubkey;
@@ -613,12 +615,17 @@ int schnorr448_musig2_partial_sig_agg(
  * Stateless last-signer MuSig2* signing (BIP-0327 DeterministicSign) requiring
  * no persistent secnonce state or RNG.
  *
- * Derives (k1, k2) deterministically (or hedged with optional 32-byte
- * aux_rand, where NULL gives the same result as 32 zero bytes) from sk,
- * aggothernonce (co-signers' aggregated nonce,
- * decoded via cpoint_ext so identity components are accepted), keyagg_ctx,
- * and digest, writing the signer's public nonce to out_pubnonce and partial
- * signature to out_psig.
+ * Recomputes the key-aggregation context internally from pubkeys[0..pubkey_count-1]
+ * and tweaks[0..tweak_count-1], verifies that derive_pubkey(sk) appears in
+ * pubkeys[], and derives (k1, k2) deterministically (or hedged with optional
+ * 32-byte aux_rand, where NULL gives the same result as 32 zero bytes) from
+ * sk, aggothernonce (co-signers' aggregated nonce, decoded via cpoint_ext so
+ * identity components are accepted), agg_pubkey, and digest, writing the
+ * signer's public nonce to out_pubnonce and partial signature to out_psig.
+ *
+ * tweaks may be NULL if and only if tweak_count == 0 (passing tweaks == NULL
+ * with tweak_count > 0 fails with SCHNORR448_ERR_NULL_PTR). pubkeys must be
+ * non-NULL regardless of pubkey_count.
  *
  * Constant-time with respect to sk, aux_rand, k1, and k2; wipes all staged
  * and internal secret temporaries on both success and error paths. Safe if
@@ -626,10 +633,14 @@ int schnorr448_musig2_partial_sig_agg(
  * on error).
  *
  * Returns SCHNORR448_OK on success, SCHNORR448_ERR_NULL_PTR if any required
- * pointer is NULL (aux_rand may be NULL), SCHNORR448_ERR_INVALID_KEY if sk is
- * zero or >= l, SCHNORR448_ERR_INVALID_CONTEXT if keyagg_ctx is invalid,
- * SCHNORR448_ERR_INVALID_NONCE if either aggothernonce component is
- * non-canonical, SCHNORR448_ERR_DERIVATION if derived k1 or k2 equals 0, or
+ * pointer is NULL (aux_rand may be NULL; tweaks may be NULL iff
+ * tweak_count == 0), SCHNORR448_ERR_INVALID_SIGNER_COUNT if pubkey_count == 0
+ * or exceeds UINT32_MAX, SCHNORR448_ERR_INVALID_TWEAK if tweak_count exceeds
+ * UINT32_MAX or any tweak >= l, SCHNORR448_ERR_INVALID_KEY if sk is zero or
+ * >= l, any entry in pubkeys[] is non-canonical or identity, or sk's public
+ * key does not appear in pubkeys[], SCHNORR448_ERR_INVALID_NONCE if either
+ * aggothernonce component is non-canonical, SCHNORR448_ERR_DERIVATION if key
+ * aggregation/tweaking cancels to identity or derived k1/k2 equals 0, or
  * SCHNORR448_ERR_VERIFY_FAILED if internal self-verification fails.
  */
 int schnorr448_musig2_deterministic_sign(
@@ -637,7 +648,10 @@ int schnorr448_musig2_deterministic_sign(
     schnorr448_musig2_psig_t *out_psig,
     const decaf448_seckey_t *sk,
     const schnorr448_musig2_aggnonce_t *aggothernonce,
-    const schnorr448_musig2_keyagg_ctx_t *keyagg_ctx,
+    const decaf448_pubkey_t *pubkeys,
+    size_t pubkey_count,
+    const decaf448_tweak_t *tweaks,      /* nullable if tweak_count == 0 */
+    size_t tweak_count,
     const schnorr448_digest_t *digest,
     const schnorr448_aux_rand_t *aux_rand /* nullable */
 );

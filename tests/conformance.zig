@@ -252,7 +252,8 @@ test "MuSig2 profile four signers, three tweaks and all nonce modes" {
     for (&pairs, 0..) |*pair, i| nonces[i] = pair.pubnonce;
     const others = try s.nonceAgg(nonces[0..3]);
     try testing.expectEqual(fixture(112, "others"), others);
-    const last = try s.deterministicSign(signer_keys[3], others, ctx, digest, null);
+    const tweaks = [_]s.Tweak{ le(order - 1), le(8), fixture(56, "child_tweak") };
+    const last = try s.deterministicSign(signer_keys[3], others, &keys, &tweaks, digest, null);
     nonces[3] = last.pubnonce;
     try testing.expectEqual(expected_nonces, nonces);
     const agg = try s.nonceAgg(&nonces);
@@ -293,6 +294,17 @@ test "C archives verify the independent MuSig2 partials and aggregate signature"
     var agg: c.schnorr448_musig2_aggnonce_t = undefined;
     try testing.expectEqual(ok, c.schnorr448_musig2_nonce_agg(&agg, &nonces, nonces.len));
     const digest: c.schnorr448_digest_t = .{ .bytes = sequence(32, 0) };
+    const c_tweaks = [_]c.decaf448_tweak_t{
+        .{ .bytes = le(order - 1) },
+        .{ .bytes = le(8) },
+        .{ .bytes = fixture(56, "child_tweak") },
+    };
+    const c_others: c.schnorr448_musig2_aggnonce_t = .{ .bytes = fixture(112, "others") };
+    var c_det_pn: c.schnorr448_musig2_pubnonce_t = undefined;
+    var c_det_psig: c.schnorr448_musig2_psig_t = undefined;
+    try testing.expectEqual(ok, c.schnorr448_musig2_deterministic_sign(&c_det_pn, &c_det_psig, &.{ .bytes = signer_keys[3] }, &c_others, &keys, keys.len, &c_tweaks, c_tweaks.len, &digest, null));
+    try testing.expectEqual(expected_nonces[3], c_det_pn.bytes);
+    try testing.expectEqual(expected_parts[3], c_det_psig.bytes);
     var session: c.schnorr448_musig2_session_t = undefined;
     try testing.expectEqual(ok, c.schnorr448_musig2_session_init(&session, &ctx, &agg, &digest));
     try testing.expectEqual(fixture(56, "nonce_coeff"), session.nonce_coeff.bytes);

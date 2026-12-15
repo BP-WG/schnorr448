@@ -283,7 +283,15 @@ struct CAbiTests {
 
         var pn2 = schnorr448_musig2_pubnonce_t()
         var psig2 = schnorr448_musig2_psig_t()
-        #expect(schnorr448_musig2_deterministic_sign(&pn2, &psig2, &sortedSks[2], &aggOther, ctxPtr, &digest, &aux2) == SCHNORR448_OK.rawValue)
+        let tweaks = [tw]
+        #expect(sortedPks.withUnsafeBufferPointer { pksBuf in
+            schnorr448_musig2_deterministic_sign(&pn2, &psig2, &sortedSks[2], &aggOther, pksBuf.baseAddress, pksBuf.count, nil, 1, &digest, &aux2)
+        } == SCHNORR448_ERR_NULL_PTR.rawValue)
+        #expect(sortedPks.withUnsafeBufferPointer { pksBuf in
+            tweaks.withUnsafeBufferPointer { twBuf in
+                schnorr448_musig2_deterministic_sign(&pn2, &psig2, &sortedSks[2], &aggOther, pksBuf.baseAddress, pksBuf.count, twBuf.baseAddress, twBuf.count, &digest, &aux2)
+            }
+        } == SCHNORR448_OK.rawValue)
 
         let allPns = [pn0, pn1, pn2]
         var aggnonce = schnorr448_musig2_aggnonce_t()

@@ -467,13 +467,34 @@ class TestSchnorr448Ffi(unittest.TestCase):
 
         pn2 = ffi.schnorr448_musig2_pubnonce_t()
         psig2 = ffi.schnorr448_musig2_psig_t()
+        tweaks_arr = (ffi.decaf448_tweak_t * 1)(
+            ffi.decaf448_tweak_t.from_buffer_copy(tw)
+        )
         self.assertEqual(
             ffi.schnorr448_musig2_deterministic_sign(
                 ctypes.byref(pn2),
                 ctypes.byref(psig2),
                 ctypes.byref(sorted_sks[2]),
                 ctypes.byref(agg_other),
-                ctypes.byref(ctx),
+                sorted_pks,
+                3,
+                None,
+                1,
+                ctypes.byref(digest),
+                ctypes.byref(aux2),
+            ),
+            ffi.SCHNORR448_ERR_NULL_PTR,
+        )
+        self.assertEqual(
+            ffi.schnorr448_musig2_deterministic_sign(
+                ctypes.byref(pn2),
+                ctypes.byref(psig2),
+                ctypes.byref(sorted_sks[2]),
+                ctypes.byref(agg_other),
+                sorted_pks,
+                3,
+                tweaks_arr,
+                1,
                 ctypes.byref(digest),
                 ctypes.byref(aux2),
             ),

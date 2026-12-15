@@ -182,10 +182,12 @@ struct ConformanceTests {
         let others = try nonceAgg([pn0, pn1, pn2])
         #expect(others.bytes == fixture("others", length: 112))
 
+        let tweaks = [orderMinus1, try Tweak(bytes: leScalar(8)), childTweak]
         let (pn3, part3) = try deterministicSign(
             secretKey: sks[3],
             aggOtherNonce: others,
-            context: ctx,
+            pubkeys: keys,
+            tweaks: tweaks,
             digest: digest
         )
         let nonces = [pn0, pn1, pn2, pn3]

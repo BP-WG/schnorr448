@@ -505,7 +505,10 @@ schnorr448_musig2_deterministic_sign.argtypes = [
     _P_PSIG,
     _P_SECKEY,
     _P_AGGNONCE,
-    _P_KEYAGG_CTX,
+    _P_PUBKEY,
+    ctypes.c_size_t,
+    _P_TWEAK,
+    ctypes.c_size_t,
     _P_DIGEST,
     _P_AUX_RAND,
 ]

@@ -28,6 +28,7 @@ from schnorr448 import (
     InvalidLengthError,
     InvalidNonceError,
     InvalidPartialSigError,
+    InvalidSecretKeyError,
     InvalidSignerCountError,
     KeyAggContext,
     NonceGenOptions,
@@ -279,19 +280,24 @@ class TestMuSig2(unittest.TestCase):
         agg_other = nonce_agg([pn_ctr, pn1])
 
         pn2_null, psig2_null = deterministic_sign(
-            signers[2][0], agg_other, ctx, digest, None
+            signers[2][0], agg_other, pks, [], digest, None
         )
         pn2_zero, psig2_zero = deterministic_sign(
-            signers[2][0], agg_other, ctx, digest, bytes(32)
+            signers[2][0], agg_other, pks, None, digest, bytes(32)
         )
         self.assertEqual(pn2_null, pn2_zero)
         self.assertEqual(psig2_null, psig2_zero)
 
         aux = _fill_pattern(32, 59, 9)
         pn2_hedged, psig2_hedged = deterministic_sign(
-            signers[2][0], agg_other, ctx, digest, aux
+            signers[2][0], agg_other, pks, [], digest, aux
         )
         self.assertNotEqual(pn2_null, pn2_hedged)
+
+        with self.assertRaises(InvalidSignerCountError):
+            deterministic_sign(signers[2][0], agg_other, [], [], digest, None)
+        with self.assertRaises(InvalidSecretKeyError):
+            deterministic_sign(signers[2][0], agg_other, pks[:2], [], digest, None)
 
         aggnonce = nonce_agg([pn_ctr, pn1, pn2_hedged])
         session = ctx.start_session(aggnonce, digest)
@@ -305,11 +311,12 @@ class TestMuSig2(unittest.TestCase):
         sig = session.aggregate_partial_sigs([psig0, psig1, psig2_hedged])
         verify(ctx.aggregate_public_key(), digest, sig)
 
-        # Single-signer deterministic_sign accepts an all-zero identity AggNonce.
-        single_ctx = KeyAggContext.aggregate([signers[0][1]])
+        # Single-signer deterministic_sign accepts an all-zero identity AggNonce and tweaks.
+        tw = Tweak.from_wide_bytes(_fill_pattern(112, 43, 7))
+        single_ctx = KeyAggContext.aggregate([signers[0][1]]).apply_tweak(tw)
         id_agg = AggNonce.from_bytes(bytes(AGGNONCE_LEN))
         pn_single, psig_single = deterministic_sign(
-            signers[0][0], id_agg, single_ctx, digest, None
+            signers[0][0], id_agg, [signers[0][1]], [tw], digest, None
         )
         single_agg = nonce_agg([pn_single])
         single_session = single_ctx.start_session(single_agg, digest)

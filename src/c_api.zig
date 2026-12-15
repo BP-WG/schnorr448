@@ -11,12 +11,13 @@
 //! - Every required pointer parameter is nullable and checked; passing `null`
 //!   returns `SCHNORR448_ERR_NULL_PTR` without mutating any output buffer.
 //!   Optional arguments follow the header contract (`aux_rand` in
-//!   `schnorr448_sign` / `schnorr448_musig2_deterministic_sign`; `sk`,
+//!   `schnorr448_sign`; `aux_rand` and `tweaks` when `tweak_count == 0` in
+//!   `schnorr448_musig2_deterministic_sign`; `sk`, `aggpk`, `digest`, and
+//!   `extra_in` when `extra_in_len == 0` in `schnorr448_musig2_nonce_gen`;
 //!   `aggpk`, `digest`, and `extra_in` when `extra_in_len == 0` in
-//!   `schnorr448_musig2_nonce_gen`; `aggpk`, `digest`, and `extra_in` when
-//!   `extra_in_len == 0` in `schnorr448_musig2_counter_nonce_gen`). Array
-//!   pointers (`seed`, `pubkeys`, `pubnonces`, `psigs`) always reject `null`
-//!   regardless of length/count.
+//!   `schnorr448_musig2_counter_nonce_gen`). Array pointers (`seed`,
+//!   `pubkeys`, `pubnonces`, `psigs`) always reject `null` regardless of
+//!   length/count.
 //! - In `schnorr448_musig2_partial_sign`, a non-null `secnonce` is
 //!   unconditionally wiped to all zeros on EVERY return path (including when
 //!   other required pointers are `null` or on any error).
@@ -155,6 +156,7 @@ pub const Schnorr448Musig2Session = extern struct {
 };
 
 const MAX_PUBKEYS_COUNT: usize = @min(std.math.maxInt(u32), std.math.maxInt(usize) / @sizeOf(Decaf448Pubkey));
+const MAX_TWEAKS_COUNT: usize = @min(std.math.maxInt(u32), std.math.maxInt(usize) / @sizeOf(Decaf448Tweak));
 const MAX_PUBNONCES_COUNT: usize = @min(std.math.maxInt(u32), std.math.maxInt(usize) / @sizeOf(Schnorr448Musig2PubNonce));
 const MAX_PSIGS_COUNT: usize = @min(std.math.maxInt(u32), std.math.maxInt(usize) / @sizeOf(Schnorr448Musig2Psig));
 
@@ -773,15 +775,20 @@ pub export fn schnorr448_musig2_partial_sig_agg(
     return SCHNORR448_OK;
 }
 
-/// Stateless last-signer MuSig2* signing (`DeterministicSign`) with optional
-/// 32-byte `aux_rand` (`null` identical to 32 zero bytes). Wipes all staged
-/// secrets on all exit paths; safe if outputs overlap any input buffer.
+/// Stateless last-signer MuSig2* signing (`DeterministicSign`) recomputing the
+/// key-aggregation context internally from `pubkeys[0..pubkey_count]` and
+/// `tweaks[0..tweak_count]` (`tweaks` nullable iff `tweak_count == 0`), with
+/// optional 32-byte `aux_rand` (`null` identical to 32 zero bytes). Wipes all
+/// staged secrets on all exit paths; safe if outputs overlap any input buffer.
 pub export fn schnorr448_musig2_deterministic_sign(
     out_pubnonce: ?*Schnorr448Musig2PubNonce,
     out_psig: ?*Schnorr448Musig2Psig,
     sk: ?*const Decaf448Seckey,
     aggothernonce: ?*const Schnorr448Musig2AggNonce,
-    keyagg_ctx: ?*const Schnorr448Musig2KeyAggCtx,
+    pubkeys: ?[*]const Decaf448Pubkey,
+    pubkey_count: usize,
+    tweaks: ?[*]const Decaf448Tweak,
+    tweak_count: usize,
     digest: ?*const Schnorr448Digest,
     aux_rand: ?*const Schnorr448AuxRand,
 ) callconv(.c) c_int {
@@ -789,8 +796,22 @@ pub export fn schnorr448_musig2_deterministic_sign(
     const out_psig_ptr = out_psig orelse return SCHNORR448_ERR_NULL_PTR;
     const sk_ptr = sk orelse return SCHNORR448_ERR_NULL_PTR;
     const other_ptr = aggothernonce orelse return SCHNORR448_ERR_NULL_PTR;
-    const ctx_ptr = keyagg_ctx orelse return SCHNORR448_ERR_NULL_PTR;
+    const pks_ptr = pubkeys orelse return SCHNORR448_ERR_NULL_PTR;
+    if (tweaks == null and tweak_count != 0) return SCHNORR448_ERR_NULL_PTR;
     const digest_ptr = digest orelse return SCHNORR448_ERR_NULL_PTR;
+
+    if (pubkey_count == 0 or pubkey_count > MAX_PUBKEYS_COUNT) {
+        return SCHNORR448_ERR_INVALID_SIGNER_COUNT;
+    }
+    if (tweak_count > MAX_TWEAKS_COUNT) {
+        return SCHNORR448_ERR_INVALID_TWEAK;
+    }
+
+    const pks_slice: []const decaf448.PublicKey = @as([*]const decaf448.PublicKey, @ptrCast(pks_ptr))[0..pubkey_count];
+    const tweaks_slice: []const decaf448.Tweak = if (tweak_count == 0)
+        &.{}
+    else
+        @as([*]const decaf448.Tweak, @ptrCast(tweaks.?))[0..tweak_count];
 
     var sk_copy: root.SecretKey = sk_ptr.bytes;
     defer std.crypto.secureZero(u8, &sk_copy);
@@ -802,7 +823,6 @@ pub export fn schnorr448_musig2_deterministic_sign(
         break :blk &aux_buf;
     } else null;
 
-    const ctx_z: *const root.KeyAggContext = @ptrCast(ctx_ptr);
     var staged_pn: root.PubNonce = undefined;
     var staged_psig: root.PartialSignature = undefined;
     musig2.raw.deterministicSignInto(
@@ -810,7 +830,8 @@ pub export fn schnorr448_musig2_deterministic_sign(
         &staged_psig,
         &sk_copy,
         &other_ptr.bytes,
-        ctx_z,
+        pks_slice,
+        tweaks_slice,
         &digest_ptr.bytes,
         aux_arg,
     ) catch |err| {
@@ -1908,15 +1929,22 @@ test "C API null-pointer guards for BIP-32 tweak and all 11 MuSig2 functions (in
     try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_NULL_PTR), c.schnorr448_musig2_partial_sig_agg(&sig_out, &psigs, 1, null));
     try testing.expectEqual(sent112, sig_out.bytes);
 
-    // 18. schnorr448_musig2_deterministic_sign (aux_rand nullable and matches [0; 32])
+    // 18. schnorr448_musig2_deterministic_sign (tweaks nullable iff tweak_count == 0; aux_rand nullable and matches [0; 32])
     const zero_aux: c.schnorr448_aux_rand_t = .{ .bytes = @splat(0) };
     const id_other: c.schnorr448_musig2_aggnonce_t = .{ .bytes = @splat(0) };
-    try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_NULL_PTR), c.schnorr448_musig2_deterministic_sign(null, &psig_out, &sk, &id_other, &ctx, &digest, null));
-    try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_NULL_PTR), c.schnorr448_musig2_deterministic_sign(&pn_out, null, &sk, &id_other, &ctx, &digest, null));
-    try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_NULL_PTR), c.schnorr448_musig2_deterministic_sign(&pn_out, &psig_out, null, &id_other, &ctx, &digest, null));
-    try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_NULL_PTR), c.schnorr448_musig2_deterministic_sign(&pn_out, &psig_out, &sk, null, &ctx, &digest, null));
-    try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_NULL_PTR), c.schnorr448_musig2_deterministic_sign(&pn_out, &psig_out, &sk, &id_other, null, &digest, null));
-    try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_NULL_PTR), c.schnorr448_musig2_deterministic_sign(&pn_out, &psig_out, &sk, &id_other, &ctx, null, null));
+    const tweaks_arr = [_]c.decaf448_tweak_t{tweak};
+    try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_NULL_PTR), c.schnorr448_musig2_deterministic_sign(null, &psig_out, &sk, &id_other, &pks, 1, null, 0, &digest, null));
+    try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_NULL_PTR), c.schnorr448_musig2_deterministic_sign(&pn_out, null, &sk, &id_other, &pks, 1, null, 0, &digest, null));
+    try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_NULL_PTR), c.schnorr448_musig2_deterministic_sign(&pn_out, &psig_out, null, &id_other, &pks, 1, null, 0, &digest, null));
+    try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_NULL_PTR), c.schnorr448_musig2_deterministic_sign(&pn_out, &psig_out, &sk, null, &pks, 1, null, 0, &digest, null));
+    try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_NULL_PTR), c.schnorr448_musig2_deterministic_sign(&pn_out, &psig_out, &sk, &id_other, null, 1, null, 0, &digest, null));
+    try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_NULL_PTR), c.schnorr448_musig2_deterministic_sign(&pn_out, &psig_out, &sk, &id_other, null, 0, null, 0, &digest, null));
+    try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_NULL_PTR), c.schnorr448_musig2_deterministic_sign(&pn_out, &psig_out, &sk, &id_other, &pks, 1, null, 1, &digest, null));
+    if (@sizeOf(usize) > 4) {
+        const huge: usize = @as(usize, std.math.maxInt(u32)) + 1;
+        try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_NULL_PTR), c.schnorr448_musig2_deterministic_sign(&pn_out, &psig_out, &sk, &id_other, &pks, 1, null, huge, &digest, null));
+    }
+    try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_NULL_PTR), c.schnorr448_musig2_deterministic_sign(&pn_out, &psig_out, &sk, &id_other, &pks, 1, null, 0, null, null));
     try testing.expectEqual(sent112, pn_out.bytes);
     try testing.expectEqual(sent56, psig_out.bytes);
 
@@ -1924,10 +1952,15 @@ test "C API null-pointer guards for BIP-32 tweak and all 11 MuSig2 functions (in
     var det_psig_null: c.schnorr448_musig2_psig_t = undefined;
     var det_pn_zero: c.schnorr448_musig2_pubnonce_t = undefined;
     var det_psig_zero: c.schnorr448_musig2_psig_t = undefined;
-    try testing.expectEqual(@as(c_int, c.SCHNORR448_OK), c.schnorr448_musig2_deterministic_sign(&det_pn_null, &det_psig_null, &sk, &id_other, &ctx, &digest, null));
-    try testing.expectEqual(@as(c_int, c.SCHNORR448_OK), c.schnorr448_musig2_deterministic_sign(&det_pn_zero, &det_psig_zero, &sk, &id_other, &ctx, &digest, &zero_aux));
+    var det_pn_empty_tw: c.schnorr448_musig2_pubnonce_t = undefined;
+    var det_psig_empty_tw: c.schnorr448_musig2_psig_t = undefined;
+    try testing.expectEqual(@as(c_int, c.SCHNORR448_OK), c.schnorr448_musig2_deterministic_sign(&det_pn_null, &det_psig_null, &sk, &id_other, &pks, 1, null, 0, &digest, null));
+    try testing.expectEqual(@as(c_int, c.SCHNORR448_OK), c.schnorr448_musig2_deterministic_sign(&det_pn_zero, &det_psig_zero, &sk, &id_other, &pks, 1, null, 0, &digest, &zero_aux));
+    try testing.expectEqual(@as(c_int, c.SCHNORR448_OK), c.schnorr448_musig2_deterministic_sign(&det_pn_empty_tw, &det_psig_empty_tw, &sk, &id_other, &pks, 1, &tweaks_arr, 0, &digest, null));
     try testing.expectEqual(det_pn_zero.bytes, det_pn_null.bytes);
     try testing.expectEqual(det_psig_zero.bytes, det_psig_null.bytes);
+    try testing.expectEqual(det_pn_empty_tw.bytes, det_pn_null.bytes);
+    try testing.expectEqual(det_psig_empty_tw.bytes, det_psig_null.bytes);
 }
 
 test "C API MuSig2 & BIP-32 tweak error status codes and secnonce zeroization on failure" {
@@ -1989,18 +2022,27 @@ test "C API MuSig2 & BIP-32 tweak error status codes and secnonce zeroization on
     try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_INVALID_SIGNER_COUNT), c.schnorr448_musig2_key_agg(&dummy_ctx, &pks, 0));
     try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_INVALID_SIGNER_COUNT), c.schnorr448_musig2_nonce_agg(&dummy_agg, &pns, 0));
     try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_INVALID_SIGNER_COUNT), c.schnorr448_musig2_partial_sig_agg(&dummy_sig, &psigs, 0, &session));
+    {
+        var det_pn_tmp: c.schnorr448_musig2_pubnonce_t = undefined;
+        var det_psig_tmp: c.schnorr448_musig2_psig_t = undefined;
+        try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_INVALID_SIGNER_COUNT), c.schnorr448_musig2_deterministic_sign(&det_pn_tmp, &det_psig_tmp, &sk1, &aggnonce, &pks, 0, null, 0, &digest, null));
+    }
     if (@sizeOf(usize) > 4) {
         const over_u32: usize = @as(usize, std.math.maxInt(u32)) + 1;
         try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_INVALID_SIGNER_COUNT), c.schnorr448_musig2_key_sort(&pks, over_u32));
         try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_INVALID_SIGNER_COUNT), c.schnorr448_musig2_key_agg(&dummy_ctx, &pks, over_u32));
         try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_INVALID_SIGNER_COUNT), c.schnorr448_musig2_nonce_agg(&dummy_agg, &pns, over_u32));
         try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_INVALID_SIGNER_COUNT), c.schnorr448_musig2_partial_sig_agg(&dummy_sig, &psigs, over_u32, &session));
-        // extra_in_len > UINT32_MAX -> SCHNORR448_ERR_INVALID_EXTRA_IN.
+        // extra_in_len > UINT32_MAX -> SCHNORR448_ERR_INVALID_EXTRA_IN; deterministic_sign over_u32 counts.
         var sn_tmp: c.schnorr448_musig2_secnonce_t = undefined;
         var pn_tmp: c.schnorr448_musig2_pubnonce_t = undefined;
+        var psig_tmp: c.schnorr448_musig2_psig_t = undefined;
         const dummy_byte: [1]u8 = .{0};
+        const dummy_tw: [1]c.decaf448_tweak_t = .{.{ .bytes = scalar_zero }};
         try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_INVALID_EXTRA_IN), c.schnorr448_musig2_nonce_gen(&sn_tmp, &pn_tmp, &rand1, &sk1, &pk1, null, null, &dummy_byte, over_u32));
         try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_INVALID_EXTRA_IN), c.schnorr448_musig2_counter_nonce_gen(&sn_tmp, &pn_tmp, 1, &sk1, &pk1, null, null, &dummy_byte, over_u32));
+        try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_INVALID_SIGNER_COUNT), c.schnorr448_musig2_deterministic_sign(&pn_tmp, &psig_tmp, &sk1, &aggnonce, &pks, over_u32, null, 0, &digest, null));
+        try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_INVALID_TWEAK), c.schnorr448_musig2_deterministic_sign(&pn_tmp, &psig_tmp, &sk1, &aggnonce, &pks, 2, &dummy_tw, over_u32, &digest, null));
     }
 
     // Invalid tweak (>= l) -> SCHNORR448_ERR_INVALID_TWEAK; cancelling tweak -> SCHNORR448_ERR_DERIVATION.
@@ -2031,7 +2073,9 @@ test "C API MuSig2 & BIP-32 tweak error status codes and secnonce zeroization on
     var dummy_psig: c.schnorr448_musig2_psig_t = undefined;
     try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_INVALID_CONTEXT), c.schnorr448_musig2_apply_tweak(&dummy_ctx, &bad_ctx, &zero_tweak));
     try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_INVALID_CONTEXT), c.schnorr448_musig2_session_init(&dummy_sess, &bad_ctx, &aggnonce, &digest));
-    try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_INVALID_CONTEXT), c.schnorr448_musig2_deterministic_sign(&dummy_pn, &dummy_psig, &sk1, &aggnonce, &bad_ctx, &digest, null));
+    try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_DERIVATION), c.schnorr448_musig2_deterministic_sign(&dummy_pn, &dummy_psig, &sk1, &aggnonce, &pks, 1, @ptrCast(&cancel_tweak), 1, &digest, null));
+    const bad_tweak_c: c.decaf448_tweak_t = .{ .bytes = scalar_l };
+    try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_INVALID_TWEAK), c.schnorr448_musig2_deterministic_sign(&dummy_pn, &dummy_psig, &sk1, &aggnonce, &pks, 2, @ptrCast(&bad_tweak_c), 1, &digest, null));
 
     var bad_sess = session;
     bad_sess.challenge.bytes = scalar_l;
@@ -2061,7 +2105,7 @@ test "C API MuSig2 & BIP-32 tweak error status codes and secnonce zeroization on
     var noncanon_agg = aggnonce;
     noncanon_agg.bytes[56..112].* = invalid_elem_non_canonical;
     try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_INVALID_NONCE), c.schnorr448_musig2_session_init(&dummy_sess, &ctx, &noncanon_agg, &digest));
-    try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_INVALID_NONCE), c.schnorr448_musig2_deterministic_sign(&dummy_pn, &dummy_psig, &sk1, &noncanon_agg, &ctx, &digest, null));
+    try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_INVALID_NONCE), c.schnorr448_musig2_deterministic_sign(&dummy_pn, &dummy_psig, &sk1, &noncanon_agg, &pks, 2, null, 0, &digest, null));
 
     // Non-canonical partial signature (>= l) -> SCHNORR448_ERR_INVALID_PARTIAL_SIG.
     const bad_psig: c.schnorr448_musig2_psig_t = .{ .bytes = scalar_l };
@@ -2086,7 +2130,10 @@ test "C API MuSig2 & BIP-32 tweak error status codes and secnonce zeroization on
     try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_INVALID_KEY), c.schnorr448_musig2_nonce_gen(&sn_tmp, &dummy_pn, &rand1, &sk1, &pk1, &bad_pk, null, null, 0));
     try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_INVALID_KEY), c.schnorr448_musig2_counter_nonce_gen(&sn_tmp, &dummy_pn, 0, &bad_sk, &pk1, null, null, null, 0));
     try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_INVALID_KEY), c.schnorr448_musig2_partial_verify(&psig1, &pn1, &bad_pk, &session));
-    try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_INVALID_KEY), c.schnorr448_musig2_deterministic_sign(&dummy_pn, &dummy_psig, &bad_sk, &aggnonce, &ctx, &digest, null));
+    try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_INVALID_KEY), c.schnorr448_musig2_deterministic_sign(&dummy_pn, &dummy_psig, &bad_sk, &aggnonce, &pks, 2, null, 0, &digest, null));
+    try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_INVALID_KEY), c.schnorr448_musig2_deterministic_sign(&dummy_pn, &dummy_psig, &sk1, &aggnonce, &bad_pks, 2, null, 0, &digest, null));
+    // Signer sk2 not in single-element pubkeys[0..1] == {pk1} -> SCHNORR448_ERR_INVALID_KEY.
+    try testing.expectEqual(@as(c_int, c.SCHNORR448_ERR_INVALID_KEY), c.schnorr448_musig2_deterministic_sign(&dummy_pn, &dummy_psig, &sk2, &aggnonce, &pks, 1, null, 0, &digest, null));
 
     const valid_xpub: c.schnorr448_xpub_t = .{ .pubkey = pk1, .chain_code = cc };
     const bad_xpub: c.schnorr448_xpub_t = .{ .pubkey = bad_pk, .chain_code = cc };
@@ -2183,11 +2230,12 @@ test "C API MuSig2 & BIP-32 tweak in-place pointer aliasing matches non-aliased 
     try testing.expectEqualSlices(u8, std.mem.asBytes(&ref_csn), std.mem.asBytes(aliased_csn));
     try testing.expectEqual(ref_cpn.bytes, aliased_cpn.bytes);
 
-    // 5. deterministic_sign overlapping out_pubnonce with aggothernonce and out_psig with sk.
+    // 5. deterministic_sign overlapping out_pubnonce with aggothernonce/pubkeys and out_psig with sk/tweaks.
     const agg_other: c.schnorr448_musig2_aggnonce_t = .{ .bytes = ref_pn1.bytes };
+    const tweaks_ref = [_]c.decaf448_tweak_t{ref_tweak};
     var ref_pn2: c.schnorr448_musig2_pubnonce_t = undefined;
     var ref_psig2: c.schnorr448_musig2_psig_t = undefined;
-    try testing.expectEqual(@as(c_int, c.SCHNORR448_OK), c.schnorr448_musig2_deterministic_sign(&ref_pn2, &ref_psig2, &sk2, &agg_other, &ref_tw_ctx, &digest, &aux2));
+    try testing.expectEqual(@as(c_int, c.SCHNORR448_OK), c.schnorr448_musig2_deterministic_sign(&ref_pn2, &ref_psig2, &sk2, &agg_other, &pks, 2, &tweaks_ref, 1, &digest, &aux2));
 
     var det_pn_alias: c.schnorr448_musig2_pubnonce_t = .{ .bytes = agg_other.bytes };
     var det_sk_alias: c.decaf448_seckey_t = sk2;
@@ -2195,10 +2243,21 @@ test "C API MuSig2 & BIP-32 tweak in-place pointer aliasing matches non-aliased 
     const det_psig_alias: *c.schnorr448_musig2_psig_t = @ptrCast(&det_sk_alias);
     try testing.expectEqual(
         @as(c_int, c.SCHNORR448_OK),
-        c.schnorr448_musig2_deterministic_sign(&det_pn_alias, det_psig_alias, &det_sk_alias, @ptrCast(&det_pn_alias), &ref_tw_ctx, &digest, &aux2),
+        c.schnorr448_musig2_deterministic_sign(&det_pn_alias, det_psig_alias, &det_sk_alias, @ptrCast(&det_pn_alias), &pks, 2, &tweaks_ref, 1, &digest, &aux2),
     );
     try testing.expectEqual(ref_pn2.bytes, det_pn_alias.bytes);
     try testing.expectEqual(ref_psig2.bytes, det_psig_alias.bytes);
+
+    var det_pks_alias = pks;
+    var det_tw_alias = tweaks_ref;
+    const det_pn_over_pks: *c.schnorr448_musig2_pubnonce_t = @ptrCast(&det_pks_alias);
+    const det_psig_over_tw: *c.schnorr448_musig2_psig_t = @ptrCast(&det_tw_alias);
+    try testing.expectEqual(
+        @as(c_int, c.SCHNORR448_OK),
+        c.schnorr448_musig2_deterministic_sign(det_pn_over_pks, det_psig_over_tw, &sk2, &agg_other, &det_pks_alias, 2, &det_tw_alias, 1, &digest, &aux2),
+    );
+    try testing.expectEqual(ref_pn2.bytes, det_pn_over_pks.bytes);
+    try testing.expectEqual(ref_psig2.bytes, det_psig_over_tw.bytes);
 
     // 6. nonce_agg overlapping out_aggnonce with pubnonces[0].
     var pn_arr = [_]c.schnorr448_musig2_pubnonce_t{ ref_pn1, ref_pn2 };
@@ -2297,8 +2356,10 @@ test "C API MuSig2 cross-compatibility, BIP-32 watch-only tweak, duplicates, and
         .chain_code = cur_xpub_c.chain_code.bytes,
     };
     var ctx_z = ctx_z0;
+    var tweaks_z: [3]root.Tweak = undefined;
+    var tweaks_c: [3]c.decaf448_tweak_t = undefined;
 
-    for ([_]u32{ 0, 7, 42 }) |idx| {
+    for ([_]u32{ 0, 7, 42 }, 0..) |idx, level| {
         const derived_z = try root.deriveChildPublicWithTweak(cur_xpub_z, idx);
         var tw_c: c.decaf448_tweak_t = undefined;
         try testing.expectEqual(@as(c_int, c.SCHNORR448_OK), c.schnorr448_bip32_derive_xpub_tweak(&cur_xpub_c, &tw_c, &cur_xpub_c, idx));
@@ -2306,6 +2367,8 @@ test "C API MuSig2 cross-compatibility, BIP-32 watch-only tweak, duplicates, and
         try testing.expectEqual(derived_z.xpub.chain_code, cur_xpub_c.chain_code.bytes);
         try testing.expectEqual(derived_z.tweak, tw_c.bytes);
 
+        tweaks_z[level] = derived_z.tweak;
+        tweaks_c[level] = tw_c;
         ctx_z = try root.applyTweak(ctx_z, derived_z.tweak);
         try testing.expectEqual(@as(c_int, c.SCHNORR448_OK), c.schnorr448_musig2_apply_tweak(&ctx_c, &ctx_c, &tw_c));
         try testing.expectEqualSlices(u8, std.mem.asBytes(&ctx_z), std.mem.asBytes(&ctx_c));
@@ -2352,10 +2415,10 @@ test "C API MuSig2 cross-compatibility, BIP-32 watch-only tweak, duplicates, and
     const agg_other_z = try root.nonceAgg(&.{ np0_z.pubnonce, np1_z.pubnonce });
     try testing.expectEqual(agg_other_z, agg_other_c.bytes);
 
-    const det2_z = try root.deterministicSign(sorted_sks[2].bytes, agg_other_z, ctx_z, digest_z, aux2_z);
+    const det2_z = try root.deterministicSign(sorted_sks[2].bytes, agg_other_z, &sorted_z, &tweaks_z, digest_z, aux2_z);
     var pn2_c: c.schnorr448_musig2_pubnonce_t = undefined;
     var psig2_c: c.schnorr448_musig2_psig_t = undefined;
-    try testing.expectEqual(@as(c_int, c.SCHNORR448_OK), c.schnorr448_musig2_deterministic_sign(&pn2_c, &psig2_c, &sorted_sks[2], &agg_other_c, &ctx_c, &digest_c, &aux2_c));
+    try testing.expectEqual(@as(c_int, c.SCHNORR448_OK), c.schnorr448_musig2_deterministic_sign(&pn2_c, &psig2_c, &sorted_sks[2], &agg_other_c, &pks_c, 3, &tweaks_c, 3, &digest_c, &aux2_c));
     try testing.expectEqual(det2_z.pubnonce, pn2_c.bytes);
     try testing.expectEqual(det2_z.partial_sig, psig2_c.bytes);
 
@@ -2465,7 +2528,7 @@ test "C API MuSig2 constant-time taint check with timing_safe classify/declassif
 
     var pn1: c.schnorr448_musig2_pubnonce_t = undefined;
     var psig1: c.schnorr448_musig2_psig_t = undefined;
-    const rc_det = c.schnorr448_musig2_deterministic_sign(&pn1, &psig1, &sk1, &agg_other, &ctx, &digest, &aux1);
+    const rc_det = c.schnorr448_musig2_deterministic_sign(&pn1, &psig1, &sk1, &agg_other, &pks, 2, null, 0, &digest, &aux1);
     ts.declassify(&pn1.bytes);
     ts.declassify(&psig1.bytes);
 

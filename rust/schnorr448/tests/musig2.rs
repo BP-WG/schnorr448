@@ -255,16 +255,27 @@ fn musig2_counter_nonce_gen_and_deterministic_sign() {
 
     // deterministic_sign: None identical to Some(&[0; 32]), non-zero aux differs.
     let (pn2_null, psig2_null) =
-        deterministic_sign(&signers[2].0, &agg_other, &ctx, &digest, None).unwrap();
+        deterministic_sign(&signers[2].0, &agg_other, &pks, &[], &digest, None).unwrap();
     let (pn2_zero, psig2_zero) =
-        deterministic_sign(&signers[2].0, &agg_other, &ctx, &digest, Some(&[0u8; 32])).unwrap();
+        deterministic_sign(&signers[2].0, &agg_other, &pks, &[], &digest, Some(&[0u8; 32]))
+            .unwrap();
     assert_eq!(pn2_null, pn2_zero);
     assert_eq!(psig2_null, psig2_zero);
 
     let aux = fill_pattern::<32>(59, 9);
     let (pn2_hedged, psig2_hedged) =
-        deterministic_sign(&signers[2].0, &agg_other, &ctx, &digest, Some(&aux)).unwrap();
+        deterministic_sign(&signers[2].0, &agg_other, &pks, &[], &digest, Some(&aux)).unwrap();
     assert_ne!(pn2_null, pn2_hedged);
+
+    // Reject empty pubkeys or non-member secret key.
+    assert_eq!(
+        deterministic_sign(&signers[2].0, &agg_other, &[], &[], &digest, None),
+        Err(Error::InvalidSignerCount)
+    );
+    assert_eq!(
+        deterministic_sign(&signers[2].0, &agg_other, &pks[..2], &[], &digest, None),
+        Err(Error::InvalidSecretKey)
+    );
 
     // Complete 3-of-3 signing using the hedged stateless last-signer output.
     let aggnonce = nonce_agg(&[pn_ctr, pn1, pn2_hedged]).unwrap();
@@ -285,11 +296,15 @@ fn musig2_counter_nonce_gen_and_deterministic_sign() {
         .unwrap();
     verify(&ctx.aggregate_public_key(), &digest, &sig).unwrap();
 
-    // Single-signer deterministic_sign accepts an all-zero identity AggNonce (`cpoint_ext`).
-    let single_ctx = KeyAggContext::aggregate(&[signers[0].1]).unwrap();
+    // Single-signer deterministic_sign accepts an all-zero identity AggNonce (`cpoint_ext`) and tweaks.
+    let tw = Tweak::from_wide_bytes(fill_pattern(43, 7));
+    let single_ctx = KeyAggContext::aggregate(&[signers[0].1])
+        .unwrap()
+        .apply_tweak(&tw)
+        .unwrap();
     let id_agg = AggNonce::from_bytes([0u8; AGGNONCE_LEN]).unwrap();
     let (pn_single, psig_single) =
-        deterministic_sign(&signers[0].0, &id_agg, &single_ctx, &digest, None).unwrap();
+        deterministic_sign(&signers[0].0, &id_agg, &[signers[0].1], &[tw], &digest, None).unwrap();
     let single_agg = nonce_agg(&[pn_single]).unwrap();
     let single_session = single_ctx.start_session(&single_agg, &digest).unwrap();
     single_session

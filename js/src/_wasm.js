@@ -569,16 +569,39 @@ export function schnorr448_musig2_deterministic_sign(
   outPsigPtr,
   skPtr,
   aggothernoncePtr,
-  keyaggCtxPtr,
+  pubkeysPtr,
+  pubkeyCount,
+  tweaksPtr,
+  tweakCount,
   digestPtr,
   auxRandPtr,
 ) {
+  if (
+    outPubnoncePtr === 0 ||
+    outPsigPtr === 0 ||
+    skPtr === 0 ||
+    aggothernoncePtr === 0 ||
+    pubkeysPtr === 0 ||
+    (tweaksPtr === 0 && tweakCount !== 0) ||
+    digestPtr === 0
+  ) {
+    return SCHNORR448_ERR_NULL_PTR;
+  }
+  if (pubkeyCount < 0 || pubkeyCount > UINT32_MAX) {
+    return SCHNORR448_ERR_INVALID_SIGNER_COUNT;
+  }
+  if (tweakCount < 0 || tweakCount > UINT32_MAX) {
+    return SCHNORR448_ERR_INVALID_TWEAK;
+  }
   return requireExports().schnorr448_musig2_deterministic_sign(
     outPubnoncePtr,
     outPsigPtr,
     skPtr,
     aggothernoncePtr,
-    keyaggCtxPtr,
+    pubkeysPtr,
+    pubkeyCount,
+    tweaksPtr,
+    tweakCount,
     digestPtr,
     auxRandPtr,
   );

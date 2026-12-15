@@ -16,6 +16,7 @@ from .error import (
     InvalidNonceError,
     InvalidPartialSigError,
     InvalidSignerCountError,
+    InvalidTweakError,
     from_proto_status,
 )
 from .keys import PUBLIC_KEY_LEN, TWEAK_LEN, PublicKey, SecretKey, Tweak
@@ -846,7 +847,8 @@ def nonce_agg(pubnonces: Sequence[PubNonce]) -> AggNonce:
 def deterministic_sign(
     sk: SecretKey,
     agg_other_nonce: AggNonce,
-    ctx: KeyAggContext,
+    pubkeys: Sequence[PublicKey],
+    tweaks: Sequence[Tweak] | None,
     digest: BytesLike,
     aux_rand: BytesLike | None = None,
 ) -> Tuple[PubNonce, PartialSignature]:
@@ -855,8 +857,31 @@ def deterministic_sign(
         raise TypeError(f"expected SecretKey, got {type(sk).__name__}")
     if not isinstance(agg_other_nonce, AggNonce):
         raise TypeError(f"expected AggNonce, got {type(agg_other_nonce).__name__}")
-    if not isinstance(ctx, KeyAggContext):
-        raise TypeError(f"expected KeyAggContext, got {type(ctx).__name__}")
+    if isinstance(pubkeys, (bytes, bytearray, memoryview, str)):
+        raise TypeError("expected Sequence[PublicKey] for pubkeys")
+    pk_count = len(pubkeys)
+    if pk_count == 0 or pk_count > _U32_MAX:
+        raise InvalidSignerCountError()
+    pk_arr = (ffi.decaf448_pubkey_t * pk_count)()
+    for i, pk in enumerate(pubkeys):
+        if not isinstance(pk, PublicKey):
+            raise TypeError(f"expected PublicKey at index {i}, got {type(pk).__name__}")
+        pk_arr[i] = ffi.decaf448_pubkey_t.from_buffer_copy(pk._raw)
+
+    tw_arr: ctypes.Array[ffi.decaf448_tweak_t] | None = None
+    tw_count = 0
+    if tweaks is not None:
+        if isinstance(tweaks, (bytes, bytearray, memoryview, str)):
+            raise TypeError("expected Sequence[Tweak] for tweaks")
+        tw_count = len(tweaks)
+        if tw_count > _U32_MAX:
+            raise InvalidTweakError()
+        if tw_count > 0:
+            tw_arr = (ffi.decaf448_tweak_t * tw_count)()
+            for i, tw in enumerate(tweaks):
+                if not isinstance(tw, Tweak):
+                    raise TypeError(f"expected Tweak at index {i}, got {type(tw).__name__}")
+                tw_arr[i] = ffi.decaf448_tweak_t.from_buffer_copy(tw._raw)
 
     mv_digest = require_bytes_like(digest, DIGEST_LEN)
     raw_digest = ffi.schnorr448_digest_t.from_buffer_copy(mv_digest)
@@ -874,11 +899,16 @@ def deterministic_sign(
             ctypes.byref(out_psig),
             ctypes.byref(sk._raw),
             ctypes.byref(agg_other_nonce._raw),
-            ctypes.byref(ctx._raw),
+            pk_arr,
+            pk_count,
+            tw_arr,
+            tw_count,
             ctypes.byref(raw_digest),
             ctypes.byref(raw_aux) if raw_aux is not None else None,
         )
     finally:
+        if tw_arr is not None:
+            zeroize(tw_arr)
         if raw_aux is not None:
             zeroize(raw_aux)
 

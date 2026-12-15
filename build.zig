@@ -213,7 +213,8 @@ pub fn build(b: *std.Build) void {
         \\        .pubkey = ctx.agg_pubkey,
         \\        .chain_code = .{ .bytes = @splat(0x55) },
         \\    };
-        \\    for ([_]u32{ 0, 5 }) |idx| {
+        \\    var path_tweaks: [2]c.decaf448_tweak_t = undefined;
+        \\    for ([_]u32{ 0, 5 }, 0..) |idx, level| {
         \\        var tw: c.decaf448_tweak_t = undefined;
         \\        var tweaked_direct: c.decaf448_pubkey_t = undefined;
         \\        const prev_pk = agg_xpub.pubkey;
@@ -228,6 +229,7 @@ pub fn build(b: *std.Build) void {
         \\        );
         \\        try testing.expectEqualSlices(u8, &tweaked_direct.bytes, &agg_xpub.pubkey.bytes);
         \\
+        \\        path_tweaks[level] = tw;
         \\        try testing.expectEqual(
         \\            @as(c_int, c.SCHNORR448_OK),
         \\            c.schnorr448_musig2_apply_tweak(&ctx, &ctx, &tw),
@@ -267,7 +269,7 @@ pub fn build(b: *std.Build) void {
         \\    var psig2: c.schnorr448_musig2_psig_t = undefined;
         \\    try testing.expectEqual(
         \\        @as(c_int, c.SCHNORR448_OK),
-        \\        c.schnorr448_musig2_deterministic_sign(&pn2, &psig2, &sorted_sks[2], &agg_other, &ctx, &digest, &aux2),
+        \\        c.schnorr448_musig2_deterministic_sign(&pn2, &psig2, &sorted_sks[2], &agg_other, &sorted_pks, 3, &path_tweaks, 2, &digest, &aux2),
         \\    );
         \\
         \\    const all_pns = [_]c.schnorr448_musig2_pubnonce_t{ pn0, pn1, pn2 };

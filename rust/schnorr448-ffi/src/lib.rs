@@ -644,7 +644,10 @@ unsafe extern "C" {
         out_psig: *mut schnorr448_musig2_psig_t,
         sk: *const decaf448_seckey_t,
         aggothernonce: *const schnorr448_musig2_aggnonce_t,
-        keyagg_ctx: *const schnorr448_musig2_keyagg_ctx_t,
+        pubkeys: *const decaf448_pubkey_t,
+        pubkey_count: usize,
+        tweaks: *const decaf448_tweak_t,
+        tweak_count: usize,
         digest: *const schnorr448_digest_t,
         aux_rand: *const schnorr448_aux_rand_t,
     ) -> c_int;
@@ -1073,13 +1076,32 @@ mod tests {
 
             let mut pn2 = schnorr448_musig2_pubnonce_t { bytes: [0; 112] };
             let mut psig2 = schnorr448_musig2_psig_t { bytes: [0; 56] };
+            let tweaks = [tw];
             assert_eq!(
                 schnorr448_musig2_deterministic_sign(
                     &mut pn2,
                     &mut psig2,
                     &sorted_sks[2],
                     &agg_other,
-                    &ctx,
+                    sorted_pks.as_ptr(),
+                    3,
+                    ptr::null(),
+                    1,
+                    &digest,
+                    &aux2,
+                ),
+                SCHNORR448_ERR_NULL_PTR
+            );
+            assert_eq!(
+                schnorr448_musig2_deterministic_sign(
+                    &mut pn2,
+                    &mut psig2,
+                    &sorted_sks[2],
+                    &agg_other,
+                    sorted_pks.as_ptr(),
+                    3,
+                    tweaks.as_ptr(),
+                    1,
                     &digest,
                     &aux2,
                 ),

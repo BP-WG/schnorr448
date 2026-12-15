@@ -25,6 +25,7 @@ pub const TWEAK_LEN: usize = ffi::DECAF448_SCALAR_LEN;
 /// Unlike [`SecretKey`], a [`Tweak`] may equal `0` (representing the identity
 /// no-op tweak). Secret tweak bytes are wiped on [`Drop`] and redacted in
 /// [`fmt::Debug`].
+#[repr(transparent)]
 #[derive(Clone)]
 pub struct Tweak(pub(crate) ffi::decaf448_tweak_t);
 

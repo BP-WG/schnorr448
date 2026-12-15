@@ -354,7 +354,12 @@ class TestConformance(unittest.TestCase):
         others = nonce_agg([pn0, pn1, pn2])
         self.assertEqual(others.to_bytes(), _fixture(112, "others"))
 
-        pn3, psig3 = deterministic_sign(sks[3], others, ctx, digest, None)
+        tweaks = [
+            Tweak.from_bytes(_le(ORDER - 1)),
+            Tweak.from_bytes(_le(8)),
+            Tweak.from_bytes(_fixture(56, "child_tweak")),
+        ]
+        pn3, psig3 = deterministic_sign(sks[3], others, keys, tweaks, digest, None)
         nonces = [pn0, pn1, pn2, pn3]
         for i, pn in enumerate(nonces):
             self.assertEqual(pn.to_bytes(), _fixture(112, f"pubnonce{i}"))

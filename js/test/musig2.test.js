@@ -246,11 +246,12 @@ test('musig2_counter_nonce_gen_and_deterministic_sign', () => {
   const aggOther = nonceAgg([pnCtr, pn1]);
 
   // deterministicSign: null identical to new Uint8Array(32), non-zero aux differs.
-  const [pn2Null, psig2Null] = deterministicSign(signers[2][0], aggOther, ctx, digest, null);
+  const [pn2Null, psig2Null] = deterministicSign(signers[2][0], aggOther, pks, [], digest, null);
   const [pn2Zero, psig2Zero] = deterministicSign(
     signers[2][0],
     aggOther,
-    ctx,
+    pks,
+    null,
     digest,
     new Uint8Array(32),
   );
@@ -258,8 +259,17 @@ test('musig2_counter_nonce_gen_and_deterministic_sign', () => {
   assert.ok(psig2Null.equals(psig2Zero));
 
   const aux = fillPattern(32, 59, 9);
-  const [pn2Hedged, psig2Hedged] = deterministicSign(signers[2][0], aggOther, ctx, digest, aux);
+  const [pn2Hedged, psig2Hedged] = deterministicSign(signers[2][0], aggOther, pks, [], digest, aux);
   assert.ok(!pn2Null.equals(pn2Hedged));
+
+  expectErrCode(
+    () => deterministicSign(signers[2][0], aggOther, [], [], digest, null),
+    ErrorCode.INVALID_SIGNER_COUNT,
+  );
+  expectErrCode(
+    () => deterministicSign(signers[2][0], aggOther, pks.slice(0, 2), [], digest, null),
+    ErrorCode.INVALID_SECRET_KEY,
+  );
 
   // Complete 3-of-3 signing using the hedged stateless last-signer output.
   const aggnonce = nonceAgg([pnCtr, pn1, pn2Hedged]);
@@ -274,13 +284,15 @@ test('musig2_counter_nonce_gen_and_deterministic_sign', () => {
   const sig = session.aggregatePartialSigs([psig0, psig1, psig2Hedged]);
   verify(ctx.aggregatePublicKey(), digest, sig);
 
-  // Single-signer deterministicSign accepts an all-zero identity AggNonce (`cpoint_ext`).
-  const singleCtx = KeyAggContext.aggregate([signers[0][1]]);
+  // Single-signer deterministicSign accepts an all-zero identity AggNonce (`cpoint_ext`) and tweaks.
+  const tw = Tweak.fromWideBytes(fillPattern(112, 43, 7));
+  const singleCtx = KeyAggContext.aggregate([signers[0][1]]).applyTweak(tw);
   const idAgg = AggNonce.fromBytes(new Uint8Array(AGGNONCE_LEN));
   const [pnSingle, psigSingle] = deterministicSign(
     signers[0][0],
     idAgg,
-    singleCtx,
+    [signers[0][1]],
+    [tw],
     digest,
     null,
   );

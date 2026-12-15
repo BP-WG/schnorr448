@@ -944,16 +944,41 @@ export function nonceAgg(pubnonces) {
  * Stateless last-signer MuSig2* signing (BIP-0327 `DeterministicSign`) returning
  * `[PubNonce, PartialSignature]`.
  */
-export function deterministicSign(sk, aggOtherNonce, ctx, digest, auxRand = null) {
+export function deterministicSign(sk, aggOtherNonce, pubkeys, tweaks, digest, auxRand = null) {
   if (!(sk instanceof SecretKey)) {
     throw new TypeError('deterministicSign expected a SecretKey');
   }
   if (!(aggOtherNonce instanceof AggNonce)) {
     throw new TypeError('deterministicSign expected an AggNonce');
   }
-  if (!(ctx instanceof KeyAggContext)) {
-    throw new TypeError('deterministicSign expected a KeyAggContext');
+  if (!Array.isArray(pubkeys)) {
+    throw new TypeError('deterministicSign expected an Array of PublicKey');
   }
+  if (pubkeys.length === 0 || pubkeys.length > UINT32_MAX) {
+    throw new Schnorr448Error(ErrorCode.INVALID_SIGNER_COUNT);
+  }
+  for (let i = 0; i < pubkeys.length; i++) {
+    if (!(pubkeys[i] instanceof PublicKey)) {
+      throw new TypeError('deterministicSign expected PublicKey elements');
+    }
+  }
+
+  let tweakList = [];
+  if (tweaks !== null && tweaks !== undefined) {
+    if (!Array.isArray(tweaks)) {
+      throw new TypeError('deterministicSign expected an Array of Tweak');
+    }
+    if (tweaks.length > UINT32_MAX) {
+      throw new Schnorr448Error(ErrorCode.INVALID_TWEAK);
+    }
+    for (let i = 0; i < tweaks.length; i++) {
+      if (!(tweaks[i] instanceof Tweak)) {
+        throw new TypeError('deterministicSign expected Tweak elements');
+      }
+    }
+    tweakList = tweaks;
+  }
+
   requireFixedBytes(digest, DIGEST_LEN, 'digest');
   if (auxRand !== null && auxRand !== undefined) {
     requireFixedBytes(auxRand, AUX_RAND_LEN, 'auxRand');
@@ -966,7 +991,22 @@ export function deterministicSign(sk, aggOtherNonce, ctx, digest, auxRand = null
       const outPsigPtr = arena.alloc(PARTIAL_SIG_LEN);
       const skPtr = arena.allocBytes(skBytes, true);
       const aggOtherPtr = arena.allocBytes(aggOtherNonce.toBytes());
-      const ctxPtr = arena.allocBytes(ctx.toBytes());
+      const pksPtr = arena.alloc(pubkeys.length * PUBLIC_KEY_LEN);
+      for (let i = 0; i < pubkeys.length; i++) {
+        arena.writeBytes(pksPtr + i * PUBLIC_KEY_LEN, pubkeys[i].toBytes());
+      }
+      let tweaksPtr = ffi.NULL_PTR;
+      if (tweakList.length > 0) {
+        tweaksPtr = arena.alloc(tweakList.length * TWEAK_LEN, true);
+        for (let i = 0; i < tweakList.length; i++) {
+          const twBytes = tweakList[i].toBytes();
+          try {
+            arena.writeBytes(tweaksPtr + i * TWEAK_LEN, twBytes);
+          } finally {
+            zeroize(twBytes);
+          }
+        }
+      }
       const digestPtr = arena.allocBytes(digest);
       const auxPtr = arena.allocNullableBytes(auxRand, true);
 
@@ -975,7 +1015,10 @@ export function deterministicSign(sk, aggOtherNonce, ctx, digest, auxRand = null
         outPsigPtr,
         skPtr,
         aggOtherPtr,
-        ctxPtr,
+        pksPtr,
+        pubkeys.length,
+        tweaksPtr,
+        tweakList.length,
         digestPtr,
         auxPtr,
       );
