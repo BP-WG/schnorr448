@@ -118,6 +118,8 @@ pub fn verify(pk: decaf448.PublicKey, digest: Digest, sig: Signature) Error!void
     if (p.isIdentity()) return error.InvalidPublicKey;
 
     const r = decaf448.Element.decode(sig[0..56].*) catch return error.InvalidSignature;
+    // BIP-Schnorr448SF V3: reject the identity nonce commitment.
+    if (r.isIdentity()) return error.InvalidSignature;
     const s = decaf448.Scalar.fromBytesCanonical(sig[56..112].*) catch return error.InvalidSignature;
 
     const e = hash.expandTaggedToScalar(hash.tags.schnorr_challenge, &.{ sig[0..56], &pk, &digest });
