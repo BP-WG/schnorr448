@@ -5,11 +5,11 @@
 //! group. This profile adapts BIPs 32, 340 and 327 with its own transcripts
 //! and wire formats.
 //!
-//! Built on top of [`schnorr448_ffi`], delegating all finite-field, scalar,
-//! curve, encoding, transcript hashing, and constant-time secret wiping to the
-//! freestanding Zig C static libraries (`libschnorr448.a` and
-//! `libdecaf448.a`) with zero external Rust crate dependencies and zero heap
-//! allocation.
+//! Built on top of [`schnorr448_ffi`] and [`::decaf448`], delegating all
+//! finite-field, scalar, curve, encoding, transcript hashing, and
+//! constant-time secret wiping to the freestanding Zig C static libraries
+//! (`libschnorr448.a` and `libdecaf448.a`) with zero duplicate C symbols and
+//! zero heap allocation.
 //!
 //! # Example
 //!

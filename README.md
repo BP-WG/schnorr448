@@ -144,6 +144,9 @@ python3 tests/reference.py
 zig build check-embedded -Doptimize=ReleaseFast
 zig build check-embedded -Doptimize=ReleaseSmall
 
+# Run native Schnorr, BIP-32, and MuSig2* microbenchmarks
+zig build bench -Doptimize=ReleaseFast
+
 # Build and test Rust crates (`rust/schnorr448-ffi` and `rust/schnorr448`, including `no_std`)
 cargo test --workspace
 cargo test --workspace --no-default-features
@@ -335,10 +338,10 @@ Status codes (`schnorr448_status_t`):
 
 ### Rust Crates (`schnorr448` & `schnorr448-ffi`)
 
-The workspace under `rust/` provides two `#![no_std]`-compatible crates with zero external Rust dependencies:
+The workspace under `rust/` provides two `#![no_std]`-compatible crates built on top of `decaf448` and `decaf448-ffi` (`v0.2.0`, zero heap allocation, zero duplicate C symbols):
 
-- `rust/schnorr448-ffi`: Raw `#[repr(C)]` FFI bindings for `include/schnorr448.h` and `include/decaf448.h` (`links = "schnorr448"`). Compiles `libschnorr448.a` and `libdecaf448.a` automatically into Cargo's `OUT_DIR` via `zig build-lib` (or links prebuilt archives when `SCHNORR448_LIB_DIR` is set).
-- `rust/schnorr448`: Safe, zero-allocation native Rust API (`SecretKey`, `PublicKey`, `Keypair`, `Tweak`, `Signature`, `ExtendedSecretKey` / `Xprv`, `ExtendedPublicKey` / `Xpub`, `ChildIndex`, `decaf448::{Scalar, Element}`, and `musig2::{SecNonce, PubNonce, AggNonce, PartialSignature, KeyAggContext, Session, NonceGenOptions}`) with compile-time linear (move-only) `SecNonce`, automatic `Drop` zeroization (`decaf448_zeroize`), constant-time secret comparisons, and redacted `Debug` formatting.
+- `rust/schnorr448-ffi`: Raw `#[repr(C)]` FFI bindings for `include/schnorr448.h` (`links = "schnorr448"`), re-exporting all core Decaf448 C ABI types and functions from `decaf448-ffi` (`v0.2.0`). Compiles `libschnorr448.a` automatically into Cargo's `OUT_DIR` via `zig build-lib` (or links a prebuilt archive when `SCHNORR448_LIB_DIR` is set).
+- `rust/schnorr448`: Safe, zero-allocation native Rust API (`SecretKey`, `PublicKey`, `Keypair`, `Tweak`, `Signature`, `ExtendedSecretKey` / `Xprv`, `ExtendedPublicKey` / `Xpub`, `ChildIndex`, `decaf448::{Scalar, Element}`, and `musig2::{SecNonce, PubNonce, AggNonce, PartialSignature, KeyAggContext, Session, NonceGenOptions}`) with bidirectional `From`/`Into` conversions for `::decaf448` (`v0.2.0`), compile-time linear (move-only) `SecNonce`, automatic `Drop` zeroization (`decaf448_zeroize`), constant-time secret comparisons, and redacted `Debug` formatting.
 
 ```rust
 use schnorr448::{
@@ -411,6 +414,35 @@ Matching the Rust wrapper's zero-dependency design, four single-package language
 | [`js/`](js/README.md) | `schnorr448` | Zero-import `wasm32-freestanding` WebAssembly (~66 KB bundled in npm package, ESM + `.d.ts` types); isolated linear-memory `ScratchArena` wiped in `finally`, `[Symbol.dispose]` + `FinalizationRegistry`, single-use `#consumed` `SecNonce`. |
 
 See [`docs/publishing.md`](docs/publishing.md) for instructions on building release distributions and publishing all `schnorr448` packages to Swift Package Registry / Swift Package Index, PyPI, Maven Central, and npm.
+
+---
+
+## Benchmarks
+
+Run the native Zig benchmark suite (`bench/bench.zig`) with:
+
+```sh
+zig build bench -Doptimize=ReleaseFast
+```
+
+Representative medians on **Apple M3 Max** (`aarch64-macos`, Zig `0.17.1`, `ReleaseFast`), comparing `v0.1.0` (`decaf448 af7a0c5`) against `v0.2.0` (`decaf448 v0.2.0`):
+
+| Operation | `v0.1.0` Median | `v0.2.0` Median | `v0.2.0` Throughput | Speedup |
+| --- | ---: | ---: | ---: | ---: |
+| `schnorr.sign (hedged)` | `1,086.65 us` | **`70.40 us`** | `14,204 ops/s` | **15.44x** |
+| `schnorr.verify` | `1,087.69 us` | **`124.02 us`** | `8,063 ops/s` | **8.77x** |
+| `bip32.deriveChildSecret (normal)` | `544.04 us` | **`35.97 us`** | `27,800 ops/s` | **15.12x** |
+| `bip32.deriveChildPublicWithTweak` | `592.31 us` | **`52.08 us`** | `19,200 ops/s` | **11.37x** |
+| `musig2.keyAgg (2-of-2)` | `592.76 us` | **`106.79 us`** | `9,364 ops/s` | **5.55x** |
+| `musig2.nonceGen (hedged)` | `1,133.76 us` | **`86.49 us`** | `11,562 ops/s` | **13.11x** |
+| `musig2.sessionInit` | `639.44 us` | **`122.36 us`** | `8,173 ops/s` | **5.23x** |
+| `musig2.partialSign` *(w/ self-verify)* | `3,728.20 us` | **`328.21 us`** | `3,047 ops/s` | **11.36x** |
+| `musig2.partialVerify` | `1,702.93 us` | **`237.77 us`** | `4,206 ops/s` | **7.16x** |
+| `musig2.deterministicSign (2-of-2)` | `6,733.76 us` | **`712.67 us`** | `1,403 ops/s` | **9.45x** |
+| `musig2 2-of-2 round-trip (cached ctx)` | `10,584.97 us` | **`1,029.80 us`** | `971 ops/s` | **10.28x** |
+| `musig2 3-of-3 round-trip (full)` | `16,619.69 us` | **`1,648.08 us`** | `607 ops/s` | **10.08x** |
+
+See [`bench/README.md`](bench/README.md) for the complete 21-operation table, per-primitive breakdown, and comparison against other Curve448 / Decaf448 libraries (`libdecaf`, `crrl`, `frost-ed448`, `ed448-goldilocks-plus`, `cx448`, `curve448`, and `@noble/curves`).
 
 ---
 
@@ -715,10 +747,12 @@ ext = ".dylib" if sys.platform == "darwin" else ".so"
 with tempfile.TemporaryDirectory() as td:
     so_path = os.path.join(td, "libaudit" + ext)
     subprocess.check_call([
-        "zig", "build-lib", "-dynamic", "-OReleaseFast",
+        "zig", "build-lib", "-dynamic",
         f"-femit-bin={so_path}",
         "--dep", "decaf448",
+        "-OReleaseFast",
         "-Mroot=src/c_api.zig",
+        "-OReleaseFast",
         "-Mdecaf448=deps/decaf448.zig/src/root.zig",
     ])
     lib = ctypes.CDLL(so_path)

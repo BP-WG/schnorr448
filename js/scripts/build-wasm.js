@@ -117,7 +117,7 @@ export function getDefaultWasmCachePath(options = {}) {
   const stamp = computeSourceStamp(sources, zigBin, optimize);
   return path.join(
     os.tmpdir(),
-    'schnorr448-wasm-cache-v1',
+    'schnorr448-wasm-cache-v2',
     `schnorr448-${optimize}-${stamp}.wasm`,
   );
 }
@@ -182,14 +182,17 @@ export function buildWasm(options = {}) {
         'build-exe',
         '-fno-entry',
         '-rdynamic',
-        `-O${optimize}`,
-        '-target',
-        'wasm32-freestanding',
         `-femit-bin=${builtWasm}`,
         decafObj,
         '--dep',
         'decaf448',
+        `-O${optimize}`,
+        '-target',
+        'wasm32-freestanding',
         `-Mroot=${sources.protoCApi}`,
+        `-O${optimize}`,
+        '-target',
+        'wasm32-freestanding',
         `-Mdecaf448=${sources.decafModRoot}`,
       ],
       { env, stdio: 'pipe' },

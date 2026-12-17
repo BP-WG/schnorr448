@@ -65,7 +65,7 @@ if hasArtifactBundle {
         linkerFlags = ["\(libDir)/libschnorr448.a", "\(decafDir)/libdecaf448.a"]
         ffiPlugins = []
     } else {
-        let keyHash = fnv1a64Hex("schnorr448-0.1.0|\(optimize)|\(targetTriple)")
+        let keyHash = fnv1a64Hex("schnorr448-0.2.0|\(optimize)|\(targetTriple)")
         let outLibDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("schnorr448-swift-\(keyHash)").path
         linkerFlags = ["\(outLibDir)/libschnorr448.a", "\(outLibDir)/libdecaf448.a"]

@@ -125,6 +125,12 @@ class BuildPyWithZig(_build_py):
             env["ZIG_LOCAL_CACHE_DIR"] = str(td_path / "lc")
             env["ZIG_GLOBAL_CACHE_DIR"] = str(td_path / "gc")
 
+            dep_mod_flags: list[str] = [f"-O{zig_optimize}", "-fstrip"]
+            if zig_target:
+                dep_mod_flags.extend(["-target", zig_target])
+            if needs_pic:
+                dep_mod_flags.append("-fPIC")
+
             for out_path, mod_args in (
                 (out_lib_dir / decaf_name, [f"-Mroot={decaf_c_api}"]),
                 (
@@ -133,6 +139,7 @@ class BuildPyWithZig(_build_py):
                         "--dep",
                         "decaf448",
                         f"-Mroot={proto_c_api}",
+                        *dep_mod_flags,
                         f"-Mdecaf448={decaf_mod_root}",
                     ],
                 ),

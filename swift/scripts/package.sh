@@ -6,7 +6,7 @@ SWIFT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 REPO_ROOT="$(cd "$SWIFT_DIR/.." && pwd)"
 
 OUT_DIR="$SWIFT_DIR/dist/schnorr448"
-VERSION="0.1.0"
+VERSION="0.2.0"
 ZIG_BIN="${ZIG:-zig}"
 OPTIMIZE="${SCHNORR448_ZIG_OPTIMIZE:-ReleaseFast}"
 
@@ -87,12 +87,13 @@ for entry in "${VARIANTS[@]}"; do
         "-femit-bin=$decaf_obj" \
         "-Mroot=$DECAF_ROOT/src/c_api.zig"
 
-    "$ZIG_BIN" build-lib -static "-O$OPTIMIZE" -fstrip -fPIC \
-        -target "$ztarget" \
+    "$ZIG_BIN" build-lib -static \
         "-femit-bin=$out_archive" \
         "$decaf_obj" \
         --dep decaf448 \
+        "-O$OPTIMIZE" -fstrip -fPIC -target "$ztarget" \
         "-Mroot=$PROTO_SRC/c_api.zig" \
+        "-O$OPTIMIZE" -fstrip -fPIC -target "$ztarget" \
         "-Mdecaf448=$DECAF_ROOT/src/root.zig"
 
     cp "$DECAF_ROOT/include/decaf448.h" "$PROTO_INC/schnorr448.h" "$BUNDLE_DIR/$vdir/include/"

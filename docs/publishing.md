@@ -29,7 +29,7 @@ Swift Package Manager rejects versioned dependencies that use `.unsafeFlags(...)
 ### Step 1: Stage the Release Package
 
 ```sh
-./swift/scripts/package.sh --version 0.1.0
+./swift/scripts/package.sh --version 0.2.0
 ```
 
 ### Step 2A: Publish to a Swift Package Registry (SE-0292)
@@ -40,16 +40,16 @@ Supported by GitHub's Swift Package Registry, AWS CodeArtifact, JFrog Artifactor
 # 1. Authenticate with your registry
 swift package-registry login https://<registry-host>/login --token "<REGISTRY_TOKEN>"
 
-# 2. Dry-run verification (creates and validates <scope>.schnorr448-0.1.0.zip locally)
+# 2. Dry-run verification (creates and validates <scope>.schnorr448-0.2.0.zip locally)
 mkdir -p /tmp/schnorr448-swift-dryrun
-swift package-registry publish <scope>.schnorr448 0.1.0 \
+swift package-registry publish <scope>.schnorr448 0.2.0 \
     --package-path swift/dist/schnorr448 \
     --url https://<registry-host> \
     --scratch-directory /tmp/schnorr448-swift-dryrun \
     --dry-run
 
 # 3. Publish (add --signing-identity or --private-key-path/--cert-chain-paths if registry enforces signing)
-swift package-registry publish <scope>.schnorr448 0.1.0 \
+swift package-registry publish <scope>.schnorr448 0.2.0 \
     --package-path swift/dist/schnorr448 \
     --url https://<registry-host>
 ```
@@ -58,7 +58,7 @@ Downstream `Package.swift` usage from registry:
 
 ```swift
 dependencies: [
-    .package(id: "<scope>.schnorr448", from: "0.1.0"),
+    .package(id: "<scope>.schnorr448", from: "0.2.0"),
 ],
 targets: [
     .target(name: "MyTarget", dependencies: ["schnorr448"]),
@@ -73,8 +73,8 @@ SwiftPM Git URL dependencies require `Package.swift` at the root of a Git reposi
 cd swift/dist/schnorr448
 git init -b main
 git add .
-git commit -m "Release schnorr448 0.1.0"
-git tag 0.1.0
+git commit -m "Release schnorr448 0.2.0"
+git tag 0.2.0
 git remote add origin git@github.com:<org>/schnorr448-swift.git # or git@github.com:<org>/schnorr448.git
 git push -u origin main --tags
 ```
@@ -86,7 +86,7 @@ Then register the repository URL on **[Swift Package Index](https://swiftpackage
 ## 2. Python — PyPI (`schnorr448`)
 
 `python/setup.py` and `./python/scripts/build_dist.py` produce:
-1. A self-contained `sdist` (`schnorr448-0.1.0.tar.gz`) with all `zig/` symlinks dereferenced into regular `.zig`/`.h` files plus `LICENSE` and `README.md`.
+1. A self-contained `sdist` (`schnorr448-0.2.0.tar.gz`) with all `zig/` symlinks dereferenced into regular `.zig`/`.h` files plus `LICENSE` and `README.md`.
 2. Eight ABI-independent (`ctypes`) binary wheels (`py3-none-<platform>`) cross-compiled via Zig so a single wheel per OS/CPU serves every Python 3.9+ interpreter (`macosx_14_0_arm64`, `macosx_14_0_x86_64`, `manylinux_2_17_x86_64`, `manylinux_2_17_aarch64`, `musllinux_1_1_x86_64`, `musllinux_1_1_aarch64`, `win_amd64`, `win_arm64`).
 
 ### Step 1: Build `sdist` and All Platform Wheels
@@ -94,15 +94,15 @@ Then register the repository URL on **[Swift Package Index](https://swiftpackage
 ```sh
 ./python/scripts/build_dist.py
 # Emits 9 artifacts into python/dist/:
-#   schnorr448-0.1.0.tar.gz
-#   schnorr448-0.1.0-py3-none-macosx_14_0_arm64.whl
-#   schnorr448-0.1.0-py3-none-macosx_14_0_x86_64.whl
-#   schnorr448-0.1.0-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
-#   schnorr448-0.1.0-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.whl
-#   schnorr448-0.1.0-py3-none-musllinux_1_1_x86_64.whl
-#   schnorr448-0.1.0-py3-none-musllinux_1_1_aarch64.whl
-#   schnorr448-0.1.0-py3-none-win_amd64.whl
-#   schnorr448-0.1.0-py3-none-win_arm64.whl
+#   schnorr448-0.2.0.tar.gz
+#   schnorr448-0.2.0-py3-none-macosx_14_0_arm64.whl
+#   schnorr448-0.2.0-py3-none-macosx_14_0_x86_64.whl
+#   schnorr448-0.2.0-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
+#   schnorr448-0.2.0-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.whl
+#   schnorr448-0.2.0-py3-none-musllinux_1_1_x86_64.whl
+#   schnorr448-0.2.0-py3-none-musllinux_1_1_aarch64.whl
+#   schnorr448-0.2.0-py3-none-win_amd64.whl
+#   schnorr448-0.2.0-py3-none-win_arm64.whl
 ```
 
 ### Step 2: Optional Upload to TestPyPI
@@ -128,7 +128,7 @@ UV_PUBLISH_TOKEN="<PYPI_API_TOKEN>" uv publish python/dist/*
 
 ## 3. Kotlin / JVM — Sonatype Maven Central Portal (`schnorr448`)
 
-The Kotlin module publishes artifact **`schnorr448`** (`<groupId>:schnorr448:0.1.0`, defaulting to `org.lnpbp:schnorr448:0.1.0`) with freestanding shared libraries cross-compiled via Zig and embedded inside `schnorr448-0.1.0.jar` under `/org/lnpbp/schnorr448/native/{macos,linux,windows}-{aarch64,x86_64}/`.
+The Kotlin module publishes artifact **`schnorr448`** (`<groupId>:schnorr448:0.2.0`, defaulting to `org.lnpbp:schnorr448:0.2.0`) with freestanding shared libraries cross-compiled via Zig and embedded inside `schnorr448-0.2.0.jar` under `/org/lnpbp/schnorr448/native/{macos,linux,windows}-{aarch64,x86_64}/`.
 
 ### One-Time Sonatype Central Portal Setup
 
@@ -148,26 +148,26 @@ Requires OpenJDK 22+, `kotlinc`, `zig`, and `gpg` (no Gradle installation or net
 ```sh
 ./kotlin/scripts/package-maven.sh \
     --group org.lnpbp \
-    --version 0.1.0 \
+    --version 0.2.0 \
     --sign \
     --gpg-key <GPG_KEY_ID>
 # Produces:
-#   kotlin/dist/schnorr448-0.1.0-central-bundle.zip
+#   kotlin/dist/schnorr448-0.2.0-central-bundle.zip
 ```
 
-*(If you prefer building via Gradle: `gradle -p kotlin publishMavenJavaPublicationToStagingDeployRepository -PmavenGroup=org.lnpbp -PmavenVersion=0.1.0 -PuseGpgCmd=true -Psigning.gnupg.keyName=<GPG_KEY_ID>`.)*
+*(If you prefer building via Gradle: `gradle -p kotlin publishMavenJavaPublicationToStagingDeployRepository -PmavenGroup=org.lnpbp -PmavenVersion=0.2.0 -PuseGpgCmd=true -Psigning.gnupg.keyName=<GPG_KEY_ID>`.)*
 
 ### Step 2: Upload to Maven Central Portal
 
-Either upload `kotlin/dist/schnorr448-0.1.0-central-bundle.zip` manually at **[https://central.sonatype.com/publishing/deployments](https://central.sonatype.com/publishing/deployments)** (*Publish Component*), or publish via the Central Portal Publisher API:
+Either upload `kotlin/dist/schnorr448-0.2.0-central-bundle.zip` manually at **[https://central.sonatype.com/publishing/deployments](https://central.sonatype.com/publishing/deployments)** (*Publish Component*), or publish via the Central Portal Publisher API:
 
 ```sh
 AUTH_BEARER="$(printf '%s:%s' "$CENTRAL_TOKEN_USER" "$CENTRAL_TOKEN_PASS" | base64 | tr -d '\n')"
 
 curl --fail -X POST \
     -H "Authorization: Bearer $AUTH_BEARER" \
-    -F "bundle=@kotlin/dist/schnorr448-0.1.0-central-bundle.zip" \
-    "https://central.sonatype.com/api/v1/publisher/upload?name=schnorr448-0.1.0&publishingType=AUTOMATIC"
+    -F "bundle=@kotlin/dist/schnorr448-0.2.0-central-bundle.zip" \
+    "https://central.sonatype.com/api/v1/publisher/upload?name=schnorr448-0.2.0&publishingType=AUTOMATIC"
 ```
 
 *(Use `publishingType=USER_MANAGED` instead of `AUTOMATIC` if you want to inspect the validated deployment in the Central Portal UI before clicking **Publish**.)*

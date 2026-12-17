@@ -7,7 +7,7 @@ plugins {
 }
 
 group = providers.gradleProperty("mavenGroup").getOrElse("org.lnpbp")
-version = providers.gradleProperty("mavenVersion").getOrElse("0.1.0")
+version = providers.gradleProperty("mavenVersion").getOrElse("0.2.0")
 description = "Hedged deterministic SHA-256 Schnorr signatures, HMAC-SHA256 BIP-32 derivation, and MuSig2* (BIP-0327) multi-signatures over Decaf448 (RFC 9496)."
 
 repositories {
@@ -96,12 +96,14 @@ val compileZigNatives by tasks.registering {
 
         for (spec in targets) {
             val dir = outBase.resolve("org/lnpbp/schnorr448/native/${spec.dir}").apply { mkdirs() }
+            val depPerModFlags = mutableListOf("-O$optimize", "-fstrip", "-target", spec.zigTarget)
+            if (spec.pic) depPerModFlags.add("-fPIC")
             runZig(dir.resolve(spec.decafName), spec.zigTarget, spec.pic, listOf("-Mroot=$decafCApi"))
             runZig(
                 dir.resolve(spec.protoName),
                 spec.zigTarget,
                 spec.pic,
-                listOf("--dep", "decaf448", "-Mroot=$protoCApi", "-Mdecaf448=$decafMod"),
+                listOf("--dep", "decaf448", "-Mroot=$protoCApi") + depPerModFlags + listOf("-Mdecaf448=$decafMod"),
             )
         }
     }

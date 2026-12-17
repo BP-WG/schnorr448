@@ -1,8 +1,10 @@
-//! Raw `#[no_std]` Rust FFI bindings for `include/schnorr448.h` and
-//! `include/decaf448.h` (`libschnorr448.a` + `libdecaf448.a`).
+//! Raw `#[no_std]` Rust FFI bindings for `include/schnorr448.h` (`libschnorr448.a`),
+//! built on top of [`decaf448_ffi`] (`include/decaf448.h` / `libdecaf448.a`).
 //!
 //! This crate intentionally mirrors the C headers verbatim with C-shaped names,
-//! `#[repr(C)]` byte-wrapper structs, status code constants, and raw pointers.
+//! `#[repr(C)]` byte-wrapper structs, status code constants, and raw pointers,
+//! re-exporting all core Decaf448 C ABI types and functions from [`decaf448_ffi`]
+//! so `libschnorr448.a` and `libdecaf448.a` link together with zero duplicate symbols.
 //! Use the `schnorr448` crate for safe, zeroizing, idiomatic Rust types.
 
 #![no_std]
@@ -12,22 +14,17 @@
 extern crate std;
 
 use core::{
-    ffi::{c_int, c_void},
+    cmp::Ordering,
+    ffi::c_int,
+    hash::{Hash, Hasher},
     mem::{align_of, offset_of, size_of},
 };
 
-// ============================================================================
-// Encoded Byte Lengths & Protocol Constants (`decaf448.h` + `schnorr448.h`)
-// ============================================================================
+pub use decaf448_ffi::*;
 
-/// Canonical encoded scalar length in bytes (`DECAF448_SCALAR_LEN`).
-pub const DECAF448_SCALAR_LEN: usize = 56;
-/// Wide scalar input length in bytes for the decaf448 C API.
-pub const DECAF448_WIDE_SCALAR_LEN: usize = 112;
-/// Canonical encoded Decaf448 group element length in bytes (`DECAF448_ELEMENT_LEN`).
-pub const DECAF448_ELEMENT_LEN: usize = 56;
-/// Canonical encoded Decaf448 public key length in bytes (`DECAF448_PUBKEY_LEN`).
-pub const DECAF448_PUBKEY_LEN: usize = 56;
+// ============================================================================
+// Encoded Byte Lengths & Protocol Constants (`schnorr448.h`)
+// ============================================================================
 
 /// Canonical `(R || s)` Schnorr signature length in bytes (`SCHNORR448_SIG_LEN`).
 pub const SCHNORR448_SIG_LEN: usize = 112;
@@ -56,28 +53,11 @@ pub const SCHNORR448_MUSIG2_KEYAGG_CTX_LEN: usize = 200;
 pub const SCHNORR448_MUSIG2_SESSION_LEN: usize = 368;
 
 // ============================================================================
-// Status & Error Codes (`decaf448_status_t` + `schnorr448_status_t`)
+// Status & Error Codes (`schnorr448_status_t`)
 // ============================================================================
 
-/// Core C status code type (`decaf448_status_t`).
-pub type decaf448_status_t = c_int;
 /// Protocol C status code type (`schnorr448_status_t`).
 pub type schnorr448_status_t = c_int;
-
-/// Operation succeeded (or compared group elements are equal).
-pub const DECAF448_OK: c_int = 0;
-/// A required pointer argument was `NULL`.
-pub const DECAF448_ERR_NULL_PTR: c_int = -1;
-/// Scalar is not canonical (`>= l`).
-pub const DECAF448_ERR_INVALID_SCALAR: c_int = -2;
-/// Element is not a valid canonical RFC 9496 Section 5.3.1 encoding.
-pub const DECAF448_ERR_INVALID_ELEMENT: c_int = -3;
-/// Secret/public key is invalid, zero, or the group identity element.
-pub const DECAF448_ERR_INVALID_KEY: c_int = -4;
-/// Tweak is not a canonical scalar (`>= l`).
-pub const DECAF448_ERR_INVALID_TWEAK: c_int = -5;
-/// Both Decaf448 elements are valid canonical encodings, but unequal.
-pub const DECAF448_ERR_NOT_EQUAL: c_int = -6;
 
 /// Operation succeeded (`SCHNORR448_OK`, aliases `DECAF448_OK`).
 pub const SCHNORR448_OK: c_int = DECAF448_OK;
@@ -111,54 +91,6 @@ pub const SCHNORR448_ERR_INVALID_EXTRA_IN: c_int = -109;
 // ============================================================================
 // C ABI Fixed-Length Byte Wrappers (`#[repr(C)]`)
 // ============================================================================
-
-/// Canonical 56-byte little-endian scalar in `[0, l - 1]` (`decaf448_scalar_t`).
-#[repr(C)]
-#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct decaf448_scalar_t {
-    /// Little-endian encoded scalar bytes.
-    pub bytes: [u8; DECAF448_SCALAR_LEN],
-}
-
-/// Unreduced 112-byte little-endian wide scalar (`decaf448_wide_scalar_t`).
-#[repr(C)]
-#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct decaf448_wide_scalar_t {
-    /// Little-endian wide scalar bytes.
-    pub bytes: [u8; DECAF448_WIDE_SCALAR_LEN],
-}
-
-/// Canonical 56-byte RFC 9496 Decaf448 group element (`decaf448_element_t`).
-#[repr(C)]
-#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct decaf448_element_t {
-    /// Canonical RFC 9496 encoded element bytes.
-    pub bytes: [u8; DECAF448_ELEMENT_LEN],
-}
-
-/// Canonical 56-byte non-zero secret key scalar in `[1, l - 1]` (`decaf448_seckey_t`).
-#[repr(C)]
-#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct decaf448_seckey_t {
-    /// Little-endian secret key bytes.
-    pub bytes: [u8; DECAF448_SCALAR_LEN],
-}
-
-/// Canonical 56-byte non-identity Decaf448 public key (`decaf448_pubkey_t`).
-#[repr(C)]
-#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct decaf448_pubkey_t {
-    /// Canonical RFC 9496 public key bytes.
-    pub bytes: [u8; DECAF448_PUBKEY_LEN],
-}
-
-/// Canonical 56-byte additive tweak scalar in `[0, l - 1]` (`decaf448_tweak_t`).
-#[repr(C)]
-#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct decaf448_tweak_t {
-    /// Little-endian tweak scalar bytes.
-    pub bytes: [u8; DECAF448_SCALAR_LEN],
-}
 
 /// Canonical 112-byte `(R || s)` Schnorr signature (`schnorr448_sig_t`).
 #[repr(C)]
@@ -194,7 +126,7 @@ pub struct schnorr448_chaincode_t {
 
 /// Extended private key: 56-byte secret key + 32-byte chain code (`schnorr448_xprv_t`).
 #[repr(C)]
-#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct schnorr448_xprv_t {
     /// Canonical 56-byte secret key.
     pub seckey: decaf448_seckey_t,
@@ -202,14 +134,54 @@ pub struct schnorr448_xprv_t {
     pub chain_code: schnorr448_chaincode_t,
 }
 
+impl PartialOrd for schnorr448_xprv_t {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for schnorr448_xprv_t {
+    fn cmp(&self, other: &Self) -> Ordering {
+        (self.seckey.bytes, self.chain_code.bytes)
+            .cmp(&(other.seckey.bytes, other.chain_code.bytes))
+    }
+}
+
+impl Hash for schnorr448_xprv_t {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.seckey.bytes.hash(state);
+        self.chain_code.bytes.hash(state);
+    }
+}
+
 /// Extended public key: 56-byte public key + 32-byte chain code (`schnorr448_xpub_t`).
 #[repr(C)]
-#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct schnorr448_xpub_t {
     /// Canonical 56-byte public key.
     pub pubkey: decaf448_pubkey_t,
     /// 32-byte BIP-32 chain code.
     pub chain_code: schnorr448_chaincode_t,
+}
+
+impl PartialOrd for schnorr448_xpub_t {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for schnorr448_xpub_t {
+    fn cmp(&self, other: &Self) -> Ordering {
+        (self.pubkey.bytes, self.chain_code.bytes)
+            .cmp(&(other.pubkey.bytes, other.chain_code.bytes))
+    }
+}
+
+impl Hash for schnorr448_xpub_t {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.pubkey.bytes.hash(state);
+        self.chain_code.bytes.hash(state);
+    }
 }
 
 /// 32-byte caller-supplied fresh MuSig2* session randomness (`schnorr448_musig2_session_rand_t`).
@@ -246,7 +218,7 @@ pub struct schnorr448_musig2_psig_t {
 
 /// Single-use 168-byte MuSig2* secret nonce `(k1, k2, pk)` (`schnorr448_musig2_secnonce_t`).
 #[repr(C)]
-#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct schnorr448_musig2_secnonce_t {
     /// First secret nonce scalar `k1`.
     pub k1: decaf448_scalar_t,
@@ -256,9 +228,30 @@ pub struct schnorr448_musig2_secnonce_t {
     pub pk: decaf448_pubkey_t,
 }
 
+impl PartialOrd for schnorr448_musig2_secnonce_t {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for schnorr448_musig2_secnonce_t {
+    fn cmp(&self, other: &Self) -> Ordering {
+        (self.k1.bytes, self.k2.bytes, self.pk.bytes)
+            .cmp(&(other.k1.bytes, other.k2.bytes, other.pk.bytes))
+    }
+}
+
+impl Hash for schnorr448_musig2_secnonce_t {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.k1.bytes.hash(state);
+        self.k2.bytes.hash(state);
+        self.pk.bytes.hash(state);
+    }
+}
+
 /// Cached 200-byte MuSig2* key-aggregation context (`schnorr448_musig2_keyagg_ctx_t`).
 #[repr(C)]
-#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct schnorr448_musig2_keyagg_ctx_t {
     /// Current (possibly tweaked) aggregate public key `Q`.
     pub agg_pubkey: decaf448_pubkey_t,
@@ -270,9 +263,41 @@ pub struct schnorr448_musig2_keyagg_ctx_t {
     pub second_key: [u8; 56],
 }
 
+impl PartialOrd for schnorr448_musig2_keyagg_ctx_t {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for schnorr448_musig2_keyagg_ctx_t {
+    fn cmp(&self, other: &Self) -> Ordering {
+        (
+            self.agg_pubkey.bytes,
+            self.tweak_acc.bytes,
+            self.keyagg_list_hash,
+            self.second_key,
+        )
+            .cmp(&(
+                other.agg_pubkey.bytes,
+                other.tweak_acc.bytes,
+                other.keyagg_list_hash,
+                other.second_key,
+            ))
+    }
+}
+
+impl Hash for schnorr448_musig2_keyagg_ctx_t {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.agg_pubkey.bytes.hash(state);
+        self.tweak_acc.bytes.hash(state);
+        self.keyagg_list_hash.hash(state);
+        self.second_key.hash(state);
+    }
+}
+
 /// Cached 368-byte MuSig2* signing session (`schnorr448_musig2_session_t`).
 #[repr(C)]
-#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct schnorr448_musig2_session_t {
     /// Cached key-aggregation context for this signing session.
     pub keyagg_ctx: schnorr448_musig2_keyagg_ctx_t,
@@ -282,6 +307,38 @@ pub struct schnorr448_musig2_session_t {
     pub final_nonce: decaf448_pubkey_t,
     /// Standard Schnorr challenge scalar `e`.
     pub challenge: decaf448_scalar_t,
+}
+
+impl PartialOrd for schnorr448_musig2_session_t {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for schnorr448_musig2_session_t {
+    fn cmp(&self, other: &Self) -> Ordering {
+        (
+            &self.keyagg_ctx,
+            self.nonce_coeff.bytes,
+            self.final_nonce.bytes,
+            self.challenge.bytes,
+        )
+            .cmp(&(
+                &other.keyagg_ctx,
+                other.nonce_coeff.bytes,
+                other.final_nonce.bytes,
+                other.challenge.bytes,
+            ))
+    }
+}
+
+impl Hash for schnorr448_musig2_session_t {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.keyagg_ctx.hash(state);
+        self.nonce_coeff.bytes.hash(state);
+        self.final_nonce.bytes.hash(state);
+        self.challenge.bytes.hash(state);
+    }
 }
 
 // Compile-time ABI layout assertions mirroring `src/c_api.zig` and `deps/decaf448.zig/src/c_api.zig`.
@@ -366,132 +423,10 @@ const _: () = {
 };
 
 // ============================================================================
-// External C Symbols (`libdecaf448.a` + `libschnorr448.a`)
+// External C Symbols (`libschnorr448.a`)
 // ============================================================================
 
 unsafe extern "C" {
-    // ------------------------------------------------------------------------
-    // Core Decaf448 Scalar Arithmetic mod l (`decaf448.h`)
-    // ------------------------------------------------------------------------
-
-    /// Validate that `s` is a canonical little-endian scalar in `[0, l - 1]`.
-    pub fn decaf448_scalar_validate(s: *const decaf448_scalar_t) -> c_int;
-
-    /// Reduce a 112-byte little-endian unsigned integer modulo `l` into `out`.
-    pub fn decaf448_scalar_reduce_wide(
-        out: *mut decaf448_scalar_t,
-        wide: *const decaf448_wide_scalar_t,
-    ) -> c_int;
-
-    /// Compute `out = (a + b) mod l` for canonical scalars `a` and `b`.
-    pub fn decaf448_scalar_add(
-        out: *mut decaf448_scalar_t,
-        a: *const decaf448_scalar_t,
-        b: *const decaf448_scalar_t,
-    ) -> c_int;
-
-    /// Compute `out = (a - b) mod l` for canonical scalars `a` and `b`.
-    pub fn decaf448_scalar_sub(
-        out: *mut decaf448_scalar_t,
-        a: *const decaf448_scalar_t,
-        b: *const decaf448_scalar_t,
-    ) -> c_int;
-
-    /// Compute `out = (a * b) mod l` for canonical scalars `a` and `b`.
-    pub fn decaf448_scalar_mul(
-        out: *mut decaf448_scalar_t,
-        a: *const decaf448_scalar_t,
-        b: *const decaf448_scalar_t,
-    ) -> c_int;
-
-    /// Compute `out = (-a) mod l` for canonical scalar `a`.
-    pub fn decaf448_scalar_neg(out: *mut decaf448_scalar_t, a: *const decaf448_scalar_t) -> c_int;
-
-    // ------------------------------------------------------------------------
-    // Core Decaf448 Prime-Order Group Operations (`decaf448.h`)
-    // ------------------------------------------------------------------------
-
-    /// Write the canonical 56-byte encoding of the group identity element (`00..00`) to `out`.
-    pub fn decaf448_element_identity(out: *mut decaf448_element_t) -> c_int;
-
-    /// Write the canonical 56-byte encoding of the RFC 9496 Decaf448 generator `G` to `out`.
-    pub fn decaf448_element_generator(out: *mut decaf448_element_t) -> c_int;
-
-    /// Validate that `elem` is a canonical RFC 9496 Decaf448 group element encoding.
-    pub fn decaf448_element_validate(elem: *const decaf448_element_t) -> c_int;
-
-    /// Validate and compare two canonical Decaf448 group elements in constant time.
-    pub fn decaf448_element_equal(
-        a: *const decaf448_element_t,
-        b: *const decaf448_element_t,
-    ) -> c_int;
-
-    /// Compute `out = a + b` in the Decaf448 group.
-    pub fn decaf448_element_add(
-        out: *mut decaf448_element_t,
-        a: *const decaf448_element_t,
-        b: *const decaf448_element_t,
-    ) -> c_int;
-
-    /// Compute `out = a - b` in the Decaf448 group.
-    pub fn decaf448_element_sub(
-        out: *mut decaf448_element_t,
-        a: *const decaf448_element_t,
-        b: *const decaf448_element_t,
-    ) -> c_int;
-
-    /// Compute `out = -a` in the Decaf448 group.
-    pub fn decaf448_element_neg(
-        out: *mut decaf448_element_t,
-        a: *const decaf448_element_t,
-    ) -> c_int;
-
-    /// Compute `out = scalar * point` in constant time with respect to `scalar`.
-    pub fn decaf448_element_scalarmul(
-        out: *mut decaf448_element_t,
-        point: *const decaf448_element_t,
-        scalar: *const decaf448_scalar_t,
-    ) -> c_int;
-
-    /// Compute `out = scalar * G` in constant time with respect to `scalar`.
-    pub fn decaf448_element_scalarmul_base(
-        out: *mut decaf448_element_t,
-        scalar: *const decaf448_scalar_t,
-    ) -> c_int;
-
-    // ------------------------------------------------------------------------
-    // Core Private / Public Keys, Tweaking & Zeroization (`decaf448.h`)
-    // ------------------------------------------------------------------------
-
-    /// Validate that `sk` is a canonical non-zero secret key scalar in `[1, l - 1]`.
-    pub fn decaf448_seckey_validate(sk: *const decaf448_seckey_t) -> c_int;
-
-    /// Validate that `pk` is a canonical non-identity Decaf448 public key.
-    pub fn decaf448_pubkey_validate(pk: *const decaf448_pubkey_t) -> c_int;
-
-    /// Derive the canonical public key `out_pk = sk * G` from secret key `sk`.
-    pub fn decaf448_pubkey_from_seckey(
-        out_pk: *mut decaf448_pubkey_t,
-        sk: *const decaf448_seckey_t,
-    ) -> c_int;
-
-    /// Compute the additively tweaked secret key `out_sk = (sk + tweak) mod l`.
-    pub fn decaf448_seckey_tweak_add(
-        out_sk: *mut decaf448_seckey_t,
-        sk: *const decaf448_seckey_t,
-        tweak: *const decaf448_tweak_t,
-    ) -> c_int;
-
-    /// Compute the additively tweaked public key `out_pk = pk + tweak * G`.
-    pub fn decaf448_pubkey_tweak_add(
-        out_pk: *mut decaf448_pubkey_t,
-        pk: *const decaf448_pubkey_t,
-        tweak: *const decaf448_tweak_t,
-    ) -> c_int;
-
-    /// Overwrite `len` bytes starting at `ptr` with zeros without dead-store elimination.
-    pub fn decaf448_zeroize(ptr: *mut c_void, len: usize);
-
     // ------------------------------------------------------------------------
     // Hedged Deterministic SHA-256 Schnorr Signatures (`schnorr448.h`)
     // ------------------------------------------------------------------------

@@ -93,7 +93,7 @@ struct ZigBuildPlugin: BuildToolPlugin {
         let decafCApi = decafRoot.appendingPathComponent("src/c_api.zig")
         let decafModRoot = decafRoot.appendingPathComponent("src/root.zig")
 
-        let keyHash = Self.fnv1a64Hex("schnorr448-0.1.0|\(optimize)|\(targetTriple)")
+        let keyHash = Self.fnv1a64Hex("schnorr448-0.2.0|\(optimize)|\(targetTriple)")
         let outLibDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("schnorr448-swift-\(keyHash)").path
 
@@ -115,10 +115,10 @@ struct ZigBuildPlugin: BuildToolPlugin {
         export ZIG_GLOBAL_CACHE_DIR="$2"
         if [ -n "$5" ]; then
             "$3" build-lib -static "-O$4" -fPIC "-target" "$5" "-femit-bin=$out_dir/libdecaf448.a" "-Mroot=$6"
-            "$3" build-lib -static "-O$4" -fPIC "-target" "$5" "-femit-bin=$out_dir/libschnorr448.a" --dep decaf448 "-Mroot=$7" "-Mdecaf448=$8"
+            "$3" build-lib -static "-femit-bin=$out_dir/libschnorr448.a" --dep decaf448 "-O$4" -fPIC "-target" "$5" "-Mroot=$7" "-O$4" -fPIC "-target" "$5" "-Mdecaf448=$8"
         else
             "$3" build-lib -static "-O$4" -fPIC "-femit-bin=$out_dir/libdecaf448.a" "-Mroot=$6"
-            "$3" build-lib -static "-O$4" -fPIC "-femit-bin=$out_dir/libschnorr448.a" --dep decaf448 "-Mroot=$7" "-Mdecaf448=$8"
+            "$3" build-lib -static "-femit-bin=$out_dir/libschnorr448.a" --dep decaf448 "-O$4" -fPIC "-Mroot=$7" "-O$4" -fPIC "-Mdecaf448=$8"
         fi
         printf '%s\\n' 'internal enum _Schnorr448ZigBuildStamp {}' > "$9"
         """

@@ -11,11 +11,11 @@ All cryptographic arithmetic, encoding validation, transcript hashing, and dead-
 
 ## Architecture & Maven Coordinates
 
-Single flat Kotlin/JVM module published as **`org.lnpbp:schnorr448:0.1.0`** (`artifactId = "schnorr448"`):
+Single flat Kotlin/JVM module published as **`org.lnpbp:schnorr448:0.2.0`** (`artifactId = "schnorr448"`):
 
 ```kotlin
 dependencies {
-    implementation("org.lnpbp:schnorr448:0.1.0")
+    implementation("org.lnpbp:schnorr448:0.2.0")
 }
 ```
 

@@ -15,5 +15,8 @@ include = ["build.rs", "src/**", "zig/**/*.zig", "zig/**/*.h"]
 [lib]
 name = "schnorr448_ffi"
 
+[dependencies]
+decaf448-ffi = { version = "0.2.0", path = "../../deps/decaf448.zig/rust/decaf448-ffi" }
+
 [lints]
 workspace = true

@@ -1,6 +1,11 @@
 //! Decaf448 secret keys, public keys, keypairs, and homomorphic additive tweaks.
 
-use core::{fmt, str::FromStr};
+use core::{
+    cmp::Ordering,
+    fmt,
+    hash::{Hash, Hasher},
+    str::FromStr,
+};
 
 use schnorr448_ffi as ffi;
 
@@ -126,6 +131,38 @@ impl Eq for Tweak {}
 impl From<&Scalar> for Tweak {
     fn from(scalar: &Scalar) -> Self {
         Self::from_scalar(scalar)
+    }
+}
+
+impl From<::decaf448::Tweak> for Tweak {
+    fn from(tweak: ::decaf448::Tweak) -> Self {
+        Self(ffi::decaf448_tweak_t {
+            bytes: *tweak.as_bytes(),
+        })
+    }
+}
+
+impl From<&::decaf448::Tweak> for Tweak {
+    fn from(tweak: &::decaf448::Tweak) -> Self {
+        Self(ffi::decaf448_tweak_t {
+            bytes: *tweak.as_bytes(),
+        })
+    }
+}
+
+impl From<Tweak> for ::decaf448::Tweak {
+    fn from(tweak: Tweak) -> Self {
+        Self::from(&tweak)
+    }
+}
+
+impl From<&Tweak> for ::decaf448::Tweak {
+    fn from(tweak: &Tweak) -> Self {
+        let mut bytes = tweak.to_bytes();
+        let out = ::decaf448::Tweak::from_bytes(bytes)
+            .expect("validated schnorr448::Tweak is canonical");
+        zeroize(&mut bytes);
+        out
     }
 }
 
@@ -316,10 +353,58 @@ impl FromStr for SecretKey {
     }
 }
 
+impl From<::decaf448::SecretKey> for SecretKey {
+    fn from(sk: ::decaf448::SecretKey) -> Self {
+        Self::from(&sk)
+    }
+}
+
+impl From<&::decaf448::SecretKey> for SecretKey {
+    fn from(sk: &::decaf448::SecretKey) -> Self {
+        Self(ffi::decaf448_seckey_t {
+            bytes: *sk.as_bytes(),
+        })
+    }
+}
+
+impl From<SecretKey> for ::decaf448::SecretKey {
+    fn from(sk: SecretKey) -> Self {
+        Self::from(&sk)
+    }
+}
+
+impl From<&SecretKey> for ::decaf448::SecretKey {
+    fn from(sk: &SecretKey) -> Self {
+        let mut bytes = sk.to_bytes();
+        let out = ::decaf448::SecretKey::from_bytes(bytes)
+            .expect("validated schnorr448::SecretKey is canonical and non-zero");
+        zeroize(&mut bytes);
+        out
+    }
+}
+
 /// Canonical 56-byte RFC 9496 Decaf448 public key encoding a non-identity group element.
 #[repr(transparent)]
-#[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Copy, Clone, PartialEq, Eq)]
 pub struct PublicKey(pub(crate) ffi::decaf448_pubkey_t);
+
+impl PartialOrd for PublicKey {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for PublicKey {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.0.bytes.cmp(&other.0.bytes)
+    }
+}
+
+impl Hash for PublicKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.0.bytes.hash(state);
+    }
+}
 
 impl PublicKey {
     /// Derives the canonical public key `sk * G` corresponding to `sk`.
@@ -490,6 +575,36 @@ impl TryFrom<Element> for PublicKey {
 
     fn try_from(elem: Element) -> Result<Self> {
         Self::try_from_element(elem)
+    }
+}
+
+impl From<::decaf448::PublicKey> for PublicKey {
+    fn from(pk: ::decaf448::PublicKey) -> Self {
+        Self(ffi::decaf448_pubkey_t {
+            bytes: pk.to_bytes(),
+        })
+    }
+}
+
+impl From<&::decaf448::PublicKey> for PublicKey {
+    fn from(pk: &::decaf448::PublicKey) -> Self {
+        Self(ffi::decaf448_pubkey_t {
+            bytes: pk.to_bytes(),
+        })
+    }
+}
+
+impl From<PublicKey> for ::decaf448::PublicKey {
+    fn from(pk: PublicKey) -> Self {
+        ::decaf448::PublicKey::from_bytes(pk.to_bytes())
+            .expect("validated schnorr448::PublicKey is canonical and non-identity")
+    }
+}
+
+impl From<&PublicKey> for ::decaf448::PublicKey {
+    fn from(pk: &PublicKey) -> Self {
+        ::decaf448::PublicKey::from_bytes(pk.to_bytes())
+            .expect("validated schnorr448::PublicKey is canonical and non-identity")
     }
 }
 

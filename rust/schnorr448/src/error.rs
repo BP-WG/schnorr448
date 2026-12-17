@@ -127,3 +127,19 @@ impl fmt::Display for Error {
 }
 
 impl core::error::Error for Error {}
+
+impl From<::decaf448::Error> for Error {
+    fn from(err: ::decaf448::Error) -> Self {
+        match err {
+            ::decaf448::Error::InvalidScalar => Self::InvalidScalar,
+            ::decaf448::Error::InvalidElement => Self::InvalidElement,
+            ::decaf448::Error::InvalidSecretKey => Self::InvalidSecretKey,
+            ::decaf448::Error::InvalidPublicKey => Self::InvalidPublicKey,
+            ::decaf448::Error::InvalidTweak => Self::InvalidTweak,
+            ::decaf448::Error::InvalidLength { expected, actual } => {
+                Self::InvalidLength { expected, actual }
+            }
+            ::decaf448::Error::InvalidHex => Self::InvalidHex,
+        }
+    }
+}

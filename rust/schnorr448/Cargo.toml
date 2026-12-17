@@ -12,10 +12,11 @@ categories = ["no-std", "no-std::no-alloc", "embedded", "cryptography"]
 
 [features]
 default = ["std"]
-std = []
+std = ["decaf448/std"]
 
 [dependencies]
-schnorr448-ffi = { path = "../schnorr448-ffi", version = "0.1.0" }
+decaf448 = { version = "0.2.0", path = "../../deps/decaf448.zig/rust/decaf448", default-features = false }
+schnorr448-ffi = { version = "0.2.0", path = "../schnorr448-ffi" }
 
 [lints]
 workspace = true

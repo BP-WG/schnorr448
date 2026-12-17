@@ -602,3 +602,34 @@ fn serialization_hex_formatting_and_secret_redaction() {
     assert_eq!(secret_buf, [0u8; 64]);
     zeroize(&mut []);
 }
+
+#[test]
+fn decaf448_crate_v0_2_0_interoperability_and_zero_symbol_collision() {
+    let core_sk = ::decaf448::SecretKey::from_bytes_wide(&fill_pattern::<112>(53, 11)).unwrap();
+    let core_pk = core_sk.public_key();
+    let core_tweak = ::decaf448::Tweak::from_bytes_wide(&fill_pattern::<112>(29, 7));
+
+    let sk = SecretKey::from(&core_sk);
+    let pk = PublicKey::from(core_pk);
+    let tweak = Tweak::from(&core_tweak);
+    assert_eq!(sk.public_key(), pk);
+
+    let digest: Digest = fill_pattern(31, 9);
+    let tweaked_sk = sk.tweak_add(&tweak).unwrap();
+    let tweaked_pk = PublicKey::from(core_pk.tweak_add(&core_tweak).unwrap());
+    assert_eq!(tweaked_sk.public_key(), tweaked_pk);
+
+    let sig = tweaked_sk.sign_hedged(&digest, &[0x42; 32]).unwrap();
+    tweaked_pk.verify(&digest, &sig).unwrap();
+
+    // Round-trip conversions back into `::decaf448` types.
+    let back_sk: ::decaf448::SecretKey = tweaked_sk.into();
+    let back_pk: ::decaf448::PublicKey = tweaked_pk.into();
+    assert_eq!(back_sk.public_key(), back_pk);
+
+    let core_scalar = core_sk.to_scalar();
+    let proto_scalar = Scalar::from(&core_scalar);
+    let core_elem = ::decaf448::Element::scalar_mul_base(&core_scalar);
+    let proto_elem = Element::from(core_elem);
+    assert_eq!(Element::scalar_mul_base(&proto_scalar), proto_elem);
+}

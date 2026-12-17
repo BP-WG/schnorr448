@@ -1,6 +1,6 @@
 {
   "name": "schnorr448",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Hedged deterministic SHA-256 Schnorr signatures, HMAC-SHA256 BIP-32 derivation, and MuSig2* (BIP-0327) multi-signatures over Decaf448 (RFC 9496).",
   "license": "Apache-2.0",
   "author": "Dr Maxim Orlovsky <orlovsky@lnp-bp.org>",

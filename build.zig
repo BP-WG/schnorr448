@@ -371,6 +371,21 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_dual_lib_tests.step);
     test_step.dependOn(conformance_step);
 
+    // Native benchmark executable (`zig build bench -Doptimize=ReleaseFast`).
+    const bench_step = b.step("bench", "Run native Schnorr448, BIP-32, and MuSig2* benchmarks");
+    const bench_mod = b.createModule(.{
+        .root_source_file = b.path("bench/bench.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    bench_mod.addImport("schnorr448", mod);
+    const bench_exe = b.addExecutable(.{
+        .name = "schnorr448-bench",
+        .root_module = bench_mod,
+    });
+    const run_bench = b.addRunArtifact(bench_exe);
+    bench_step.dependOn(&run_bench.step);
+
     // Freestanding 32-bit embedded cross-compilation verification (ARM Cortex-M4).
     const embedded_target = b.resolveTargetQuery(.{
         .cpu_arch = .thumb,

@@ -293,6 +293,38 @@ impl Neg for &Scalar {
     }
 }
 
+impl From<::decaf448::Scalar> for Scalar {
+    fn from(mut scalar: ::decaf448::Scalar) -> Self {
+        let out = Self::from(&scalar);
+        scalar.zeroize();
+        out
+    }
+}
+
+impl From<&::decaf448::Scalar> for Scalar {
+    fn from(scalar: &::decaf448::Scalar) -> Self {
+        Self(ffi::decaf448_scalar_t {
+            bytes: *scalar.as_bytes(),
+        })
+    }
+}
+
+impl From<Scalar> for ::decaf448::Scalar {
+    fn from(scalar: Scalar) -> Self {
+        Self::from(&scalar)
+    }
+}
+
+impl From<&Scalar> for ::decaf448::Scalar {
+    fn from(scalar: &Scalar) -> Self {
+        let mut bytes = scalar.to_bytes();
+        let out = ::decaf448::Scalar::from_bytes(bytes)
+            .expect("validated schnorr448::decaf448::Scalar is canonical");
+        zeroize(&mut bytes);
+        out
+    }
+}
+
 /// Canonical 56-byte RFC 9496 Decaf448 prime-order group element.
 #[derive(Copy, Clone)]
 pub struct Element(pub(crate) ffi::decaf448_element_t);
@@ -588,5 +620,35 @@ impl Mul<&Scalar> for &Element {
 
     fn mul(self, rhs: &Scalar) -> Element {
         self.scalar_mul(rhs)
+    }
+}
+
+impl From<::decaf448::Element> for Element {
+    fn from(elem: ::decaf448::Element) -> Self {
+        Self(ffi::decaf448_element_t {
+            bytes: elem.to_bytes(),
+        })
+    }
+}
+
+impl From<&::decaf448::Element> for Element {
+    fn from(elem: &::decaf448::Element) -> Self {
+        Self(ffi::decaf448_element_t {
+            bytes: elem.to_bytes(),
+        })
+    }
+}
+
+impl From<Element> for ::decaf448::Element {
+    fn from(elem: Element) -> Self {
+        ::decaf448::Element::from_bytes(elem.to_bytes())
+            .expect("validated schnorr448::decaf448::Element is canonical")
+    }
+}
+
+impl From<&Element> for ::decaf448::Element {
+    fn from(elem: &Element) -> Self {
+        ::decaf448::Element::from_bytes(elem.to_bytes())
+            .expect("validated schnorr448::decaf448::Element is canonical")
     }
 }

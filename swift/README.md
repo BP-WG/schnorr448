@@ -11,7 +11,7 @@ Zero-dependency Swift 6 package (`schnorr448`, module `Schnorr448`) for `libschn
 ```swift
 dependencies: [
     // Via Swift Package Registry (SE-0292):
-    .package(id: "<scope>.schnorr448", from: "0.1.0"),
+    .package(id: "<scope>.schnorr448", from: "0.2.0"),
 ],
 targets: [
     .target(
@@ -34,7 +34,7 @@ import Schnorr448
 swift test --package-path swift
 
 # Stage a self-contained multi-platform release at swift/dist/schnorr448
-./swift/scripts/package.sh --version 0.1.0
+./swift/scripts/package.sh --version 0.2.0
 ```
 
 See [`docs/publishing.md`](../docs/publishing.md#1-swift--swift-package-registry--swift-package-index-schnorr448) for complete Swift Package Registry and Swift Package Index publication instructions.

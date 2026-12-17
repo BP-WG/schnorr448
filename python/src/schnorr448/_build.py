@@ -190,7 +190,7 @@ def resolve_shared_libraries() -> Tuple[Path, Path]:
 
     hasher = hashlib.sha256()
     hasher.update(
-        f"platform={sys.platform}|machine={platform.machine()}|zig={zig_bin}|"
+        f"v2|platform={sys.platform}|machine={platform.machine()}|zig={zig_bin}|"
         f"opt={zig_optimize}|target={zig_target or ''}\n".encode("utf-8")
     )
     _hash_tree(hasher, "proto_src", proto_src)
@@ -221,6 +221,12 @@ def resolve_shared_libraries() -> Tuple[Path, Path]:
             zig_target=zig_target,
             module_args=[f"-Mroot={decaf_c_api}"],
         )
+        dep_mod_flags: list[str] = [f"-O{zig_optimize}"]
+        if zig_target:
+            dep_mod_flags.extend(["-target", zig_target])
+        if sys.platform != "win32":
+            dep_mod_flags.append("-fPIC")
+
         _compile_zig_shared_lib(
             zig_bin=zig_bin,
             staging_dir=staging_dir,
@@ -231,6 +237,7 @@ def resolve_shared_libraries() -> Tuple[Path, Path]:
                 "--dep",
                 "decaf448",
                 f"-Mroot={proto_c_api}",
+                *dep_mod_flags,
                 f"-Mdecaf448={decaf_mod_root}",
             ],
         )

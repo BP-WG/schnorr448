@@ -126,6 +126,16 @@ internal object NativeLibrary {
                     moduleArgs = listOf("-Mroot=$decafCApi"),
                 )
 
+                val depModFlags = ArrayList<String>(5)
+                depModFlags.add("-O$zigOptimize")
+                if (zigTarget != null) {
+                    depModFlags.add("-target")
+                    depModFlags.add(zigTarget)
+                }
+                if (!System.getProperty("os.name", "").lowercase().contains("win")) {
+                    depModFlags.add("-fPIC")
+                }
+
                 compileZigDynamicLib(
                     zigBin = zigBin,
                     localCache = localCache,
@@ -133,12 +143,13 @@ internal object NativeLibrary {
                     outFile = protoTmp,
                     zigOptimize = zigOptimize,
                     zigTarget = zigTarget,
-                    moduleArgs = listOf(
-                        "--dep",
-                        "decaf448",
-                        "-Mroot=$protoCApi",
-                        "-Mdecaf448=$decafModRoot",
-                    ),
+                    moduleArgs = buildList {
+                        add("--dep")
+                        add("decaf448")
+                        add("-Mroot=$protoCApi")
+                        addAll(depModFlags)
+                        add("-Mdecaf448=$decafModRoot")
+                    },
                 )
 
                 moveAtomicallyOrReplace(decafTmp, decafFinal)
@@ -361,6 +372,7 @@ internal object NativeLibrary {
             md.update(s.toByteArray(StandardCharsets.UTF_8))
             md.update(0.toByte())
         }
+        updateStr("v2")
         updateStr(zigBin)
         updateStr(zigOptimize)
         updateStr(zigTarget ?: "native")

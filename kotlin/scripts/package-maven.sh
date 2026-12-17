@@ -7,7 +7,7 @@ REPO_ROOT="$(cd "$KOTLIN_DIR/.." && pwd)"
 
 GROUP_ID="${MAVEN_GROUP:-org.lnpbp}"
 ARTIFACT_ID="schnorr448"
-VERSION="${MAVEN_VERSION:-0.1.0}"
+VERSION="${MAVEN_VERSION:-0.2.0}"
 KOTLIN_STDLIB_VERSION="${KOTLIN_STDLIB_VERSION:-2.1.20}"
 OUT_DIR="$KOTLIN_DIR/dist"
 ZIG_BIN="${ZIG:-zig}"
@@ -187,11 +187,12 @@ for entry in "${TARGETS[@]}"; do
         "-femit-bin=$res_dir/$decaf_name" \
         "-Mroot=$DECAF_ROOT/src/c_api.zig"
 
-    "$ZIG_BIN" build-lib -dynamic "-O$OPTIMIZE" -fstrip ${pic_flag[@]+"${pic_flag[@]}"} \
-        -target "$ztarget" \
+    "$ZIG_BIN" build-lib -dynamic \
         "-femit-bin=$res_dir/$proto_name" \
         --dep decaf448 \
+        "-O$OPTIMIZE" -fstrip ${pic_flag[@]+"${pic_flag[@]}"} -target "$ztarget" \
         "-Mroot=$PROTO_SRC/c_api.zig" \
+        "-O$OPTIMIZE" -fstrip ${pic_flag[@]+"${pic_flag[@]}"} -target "$ztarget" \
         "-Mdecaf448=$DECAF_ROOT/src/root.zig"
 done
 

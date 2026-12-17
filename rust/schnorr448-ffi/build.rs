@@ -90,26 +90,13 @@ fn emit_rerun_zig_tree(dir: &Path) {
     }
 }
 
-fn compile_zig_static_lib(
-    zig_bin: &str,
-    out_dir: &Path,
-    out_file: &Path,
+fn add_per_module_flags(
+    cmd: &mut Command,
     zig_optimize: &str,
     zig_target: Option<&(String, Option<&'static str>)>,
     use_pic: bool,
-    module_args: &[String],
 ) {
-    let local_cache = out_dir.join("zig-local-cache");
-    let global_cache = out_dir.join("zig-global-cache");
-
-    let mut cmd = Command::new(zig_bin);
-    cmd.env("ZIG_LOCAL_CACHE_DIR", &local_cache)
-        .env("ZIG_GLOBAL_CACHE_DIR", &global_cache)
-        .arg("build-lib")
-        .arg("-static")
-        .arg(format!("-O{zig_optimize}"))
-        .arg(format!("-femit-bin={}", out_file.display()));
-
+    cmd.arg(format!("-O{zig_optimize}"));
     if let Some((triple, cpu)) = zig_target {
         cmd.arg("-target").arg(triple);
         if let Some(cpu_model) = cpu {
@@ -119,7 +106,37 @@ fn compile_zig_static_lib(
     if use_pic {
         cmd.arg("-fPIC");
     }
-    cmd.args(module_args);
+}
+
+fn compile_zig_proto_static_lib(
+    zig_bin: &str,
+    out_file: &Path,
+    zig_optimize: &str,
+    zig_target: Option<&(String, Option<&'static str>)>,
+    use_pic: bool,
+    proto_c_api: &Path,
+    decaf_mod_root: &Path,
+) {
+    let out_dir = out_file.parent().expect("out_file parent directory");
+    let local_cache = out_dir.join("zig-local-cache");
+    let global_cache = out_dir.join("zig-global-cache");
+
+    let mut cmd = Command::new(zig_bin);
+    cmd.env("ZIG_LOCAL_CACHE_DIR", &local_cache)
+        .env("ZIG_GLOBAL_CACHE_DIR", &global_cache)
+        .arg("build-lib")
+        .arg("-static")
+        .arg(format!("-femit-bin={}", out_file.display()))
+        .arg("--dep")
+        .arg("decaf448");
+
+    add_per_module_flags(&mut cmd, zig_optimize, zig_target, use_pic);
+    cmd.arg(format!("-Mroot={}", proto_c_api.display()));
+
+    // Zig resets per-module options after each `-M`, so repeat `-O`, `-target`,
+    // and `-fPIC` for the pure-Zig `decaf448` dependency module (`src/root.zig`).
+    add_per_module_flags(&mut cmd, zig_optimize, zig_target, use_pic);
+    cmd.arg(format!("-Mdecaf448={}", decaf_mod_root.display()));
 
     let status = cmd.status().unwrap_or_else(|err| {
         panic!(
@@ -137,7 +154,6 @@ fn compile_zig_static_lib(
 
 fn main() {
     println!("cargo:rerun-if-env-changed=SCHNORR448_LIB_DIR");
-    println!("cargo:rerun-if-env-changed=DECAF448_LIB_DIR");
     println!("cargo:rerun-if-env-changed=SCHNORR448_ZIG_OPTIMIZE");
     println!("cargo:rerun-if-env-changed=SCHNORR448_ZIG_TARGET");
     println!("cargo:rerun-if-env-changed=ZIG");
@@ -168,43 +184,27 @@ fn main() {
 
     let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     let proto_filename = static_lib_filename("schnorr448", &target_env);
-    let decaf_filename = static_lib_filename("decaf448", &target_env);
 
-    // Path 1: Link prebuilt static archives if `SCHNORR448_LIB_DIR` is provided.
+    // Path 1: Link prebuilt `libschnorr448` archive if `SCHNORR448_LIB_DIR` is provided.
+    // (`libdecaf448` is linked once by the `decaf448-ffi` dependency crate.)
     if let Some(proto_dir_os) = env::var_os("SCHNORR448_LIB_DIR") {
         let proto_dir = PathBuf::from(proto_dir_os);
-        let decaf_dir = env::var_os("DECAF448_LIB_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| proto_dir.clone());
-
         let proto_archive = proto_dir.join(&proto_filename);
-        let decaf_archive = decaf_dir.join(&decaf_filename);
         if !proto_archive.is_file() {
             panic!(
                 "missing prebuilt protocol archive `{}` in SCHNORR448_LIB_DIR",
                 proto_archive.display()
             );
         }
-        if !decaf_archive.is_file() {
-            panic!(
-                "missing prebuilt core archive `{}` in DECAF448_LIB_DIR / SCHNORR448_LIB_DIR",
-                decaf_archive.display()
-            );
-        }
 
         println!("cargo:rerun-if-changed={}", proto_archive.display());
-        println!("cargo:rerun-if-changed={}", decaf_archive.display());
         println!("cargo:lib_dir={}", proto_dir.display());
         println!("cargo:rustc-link-search=native={}", proto_dir.display());
-        if decaf_dir != proto_dir {
-            println!("cargo:rustc-link-search=native={}", decaf_dir.display());
-        }
         println!("cargo:rustc-link-lib=static=schnorr448");
-        println!("cargo:rustc-link-lib=static=decaf448");
         return;
     }
 
-    // Path 2: Compile freestanding Zig archives directly into Cargo's `OUT_DIR`.
+    // Path 2: Compile freestanding `libschnorr448` archive directly into Cargo's `OUT_DIR`.
     let proto_c_api = proto_src.join("c_api.zig");
     if !proto_c_api.is_file() {
         panic!(
@@ -212,9 +212,8 @@ fn main() {
             proto_src.display()
         );
     }
-    let decaf_c_api = decaf_root.join("src").join("c_api.zig");
     let decaf_mod_root = decaf_root.join("src").join("root.zig");
-    if !decaf_c_api.is_file() || !decaf_mod_root.is_file() {
+    if !decaf_mod_root.is_file() {
         panic!(
             "missing `decaf448.zig` sources under `{}`; initialize the submodule with \
              `git submodule update --init --recursive`",
@@ -260,35 +259,18 @@ fn main() {
         && target_arch != "wasm32"
         && target_arch != "wasm64";
 
-    let decaf_out = out_dir.join(&decaf_filename);
-    compile_zig_static_lib(
-        &zig_bin,
-        &out_dir,
-        &decaf_out,
-        &zig_optimize,
-        zig_target.as_ref(),
-        use_pic,
-        &[format!("-Mroot={}", decaf_c_api.display())],
-    );
-
     let proto_out = out_dir.join(&proto_filename);
-    compile_zig_static_lib(
+    compile_zig_proto_static_lib(
         &zig_bin,
-        &out_dir,
         &proto_out,
         &zig_optimize,
         zig_target.as_ref(),
         use_pic,
-        &[
-            "--dep".to_string(),
-            "decaf448".to_string(),
-            format!("-Mroot={}", proto_c_api.display()),
-            format!("-Mdecaf448={}", decaf_mod_root.display()),
-        ],
+        &proto_c_api,
+        &decaf_mod_root,
     );
 
     println!("cargo:lib_dir={}", out_dir.display());
     println!("cargo:rustc-link-search=native={}", out_dir.display());
     println!("cargo:rustc-link-lib=static=schnorr448");
-    println!("cargo:rustc-link-lib=static=decaf448");
 }
