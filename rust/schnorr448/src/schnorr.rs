@@ -2,12 +2,11 @@
 
 use core::{fmt, ptr, str::FromStr};
 
+use ::decaf448::{Element, PublicKey, Scalar, SecretKey};
 use schnorr448_ffi as ffi;
 
 use crate::{
-    Error, PublicKey, Result, SecretKey,
-    decaf448::{ELEMENT_LEN, Element, SCALAR_LEN, Scalar},
-    keys::PUBLIC_KEY_LEN,
+    Error, Result,
     util::{decode_hex, fmt_hex_lower, fmt_hex_upper, zeroize},
 };
 
@@ -39,22 +38,14 @@ impl Signature {
     ///
     /// Rejects non-canonical `R` encodings or `s >= l` with [`Error::InvalidSignature`].
     pub fn from_bytes(bytes: [u8; SIGNATURE_LEN]) -> Result<Self> {
-        let mut r = ffi::decaf448_element_t {
-            bytes: [0u8; ELEMENT_LEN],
-        };
-        r.bytes.copy_from_slice(&bytes[..ELEMENT_LEN]);
+        let r: &[u8; Element::LEN] = bytes[..Element::LEN]
+            .try_into()
+            .expect("signature R slice has exact length 56");
+        let s: &[u8; Scalar::LEN] = bytes[Element::LEN..]
+            .try_into()
+            .expect("signature s slice has exact length 56");
 
-        let mut s = ffi::decaf448_scalar_t {
-            bytes: [0u8; SCALAR_LEN],
-        };
-        s.bytes.copy_from_slice(&bytes[ELEMENT_LEN..]);
-
-        // SAFETY: `r` and `s` are valid stack structs.
-        let r_ok = unsafe { ffi::decaf448_element_validate(&r) == ffi::DECAF448_OK };
-        // SAFETY: `s` is a valid stack `decaf448_scalar_t`.
-        let s_ok = unsafe { ffi::decaf448_scalar_validate(&s) == ffi::DECAF448_OK };
-
-        if !r_ok || !s_ok {
+        if Element::validate(r).is_err() || Scalar::validate(s).is_err() {
             return Err(Error::InvalidSignature);
         }
         Ok(Self(ffi::schnorr448_sig_t { bytes }))
@@ -70,10 +61,10 @@ impl Signature {
     }
 
     /// Constructs a signature from raw 56-byte `R` and `s` components, validating both.
-    pub fn from_components(r: [u8; ELEMENT_LEN], s: [u8; SCALAR_LEN]) -> Result<Self> {
+    pub fn from_components(r: [u8; Element::LEN], s: [u8; Scalar::LEN]) -> Result<Self> {
         let mut bytes = [0u8; SIGNATURE_LEN];
-        bytes[..ELEMENT_LEN].copy_from_slice(&r);
-        bytes[ELEMENT_LEN..].copy_from_slice(&s);
+        bytes[..Element::LEN].copy_from_slice(&r);
+        bytes[Element::LEN..].copy_from_slice(&s);
         Self::from_bytes(bytes)
     }
 
@@ -91,16 +82,16 @@ impl Signature {
 
     /// Returns the 56-byte canonical nonce commitment `R` (`bytes[0..56]`).
     #[must_use]
-    pub fn r_bytes(&self) -> &[u8; ELEMENT_LEN] {
-        self.0.bytes[..ELEMENT_LEN]
+    pub fn r_bytes(&self) -> &[u8; Element::LEN] {
+        self.0.bytes[..Element::LEN]
             .try_into()
             .expect("signature R slice has exact length 56")
     }
 
     /// Returns the 56-byte canonical response scalar `s` (`bytes[56..112]`).
     #[must_use]
-    pub fn s_bytes(&self) -> &[u8; SCALAR_LEN] {
-        self.0.bytes[ELEMENT_LEN..]
+    pub fn s_bytes(&self) -> &[u8; Scalar::LEN] {
+        self.0.bytes[Element::LEN..]
             .try_into()
             .expect("signature s slice has exact length 56")
     }
@@ -108,17 +99,23 @@ impl Signature {
     /// Returns the nonce commitment `R` as a validated Decaf448 [`Element`].
     #[must_use]
     pub fn r_element(&self) -> Element {
-        Element(ffi::decaf448_element_t {
-            bytes: *self.r_bytes(),
-        })
+        // SAFETY: `Signature` guarantees `bytes[0..56]` is a validated canonical `Element`.
+        unsafe {
+            Element::from_ffi_unchecked(ffi::decaf448_element_t {
+                bytes: *self.r_bytes(),
+            })
+        }
     }
 
     /// Returns the response scalar `s` as a validated [`Scalar`].
     #[must_use]
     pub fn s_scalar(&self) -> Scalar {
-        Scalar(ffi::decaf448_scalar_t {
-            bytes: *self.s_bytes(),
-        })
+        // SAFETY: `Signature` guarantees `bytes[56..112]` is a validated canonical `Scalar`.
+        unsafe {
+            Scalar::from_ffi_unchecked(ffi::decaf448_scalar_t {
+                bytes: *self.s_bytes(),
+            })
+        }
     }
 }
 
@@ -191,6 +188,63 @@ impl TryFrom<&[u8]> for Signature {
     }
 }
 
+/// Extension trait adding hedged deterministic Decaf448 Schnorr signing to secret key types
+/// (including [`SecretKey`], [`crate::Keypair`], and [`crate::ExtendedSecretKey`]).
+pub trait SchnorrSigner {
+    /// Signs a 32-byte pre-hashed `digest` using hedged deterministic Schnorr signing.
+    ///
+    /// Passing `aux_rand = None` behaves identically to `Some(&[0u8; 32])` along a
+    /// branchless path and produces strictly deterministic signatures.
+    fn sign(&self, digest: &Digest, aux_rand: Option<&AuxRand>) -> Result<Signature>;
+
+    /// Signs a 32-byte `digest` deterministically (`aux_rand = None`).
+    #[inline]
+    fn sign_deterministic(&self, digest: &Digest) -> Result<Signature> {
+        self.sign(digest, None)
+    }
+
+    /// Signs a 32-byte `digest` hedged with 32 bytes of auxiliary randomness `aux_rand`.
+    #[inline]
+    fn sign_hedged(&self, digest: &Digest, aux_rand: &AuxRand) -> Result<Signature> {
+        self.sign(digest, Some(aux_rand))
+    }
+}
+
+impl SchnorrSigner for SecretKey {
+    #[inline]
+    fn sign(&self, digest: &Digest, aux_rand: Option<&AuxRand>) -> Result<Signature> {
+        sign(self, digest, aux_rand)
+    }
+}
+
+impl<T: SchnorrSigner + ?Sized> SchnorrSigner for &T {
+    #[inline]
+    fn sign(&self, digest: &Digest, aux_rand: Option<&AuxRand>) -> Result<Signature> {
+        (**self).sign(digest, aux_rand)
+    }
+}
+
+/// Extension trait adding strict Decaf448 Schnorr signature verification to public key types
+/// (including [`PublicKey`], [`crate::Keypair`], and [`crate::ExtendedPublicKey`]).
+pub trait SchnorrVerifier {
+    /// Strictly verifies a 112-byte `(R || s)` Schnorr [`Signature`] over a 32-byte `digest`.
+    fn verify(&self, digest: &Digest, signature: &Signature) -> Result<()>;
+}
+
+impl SchnorrVerifier for PublicKey {
+    #[inline]
+    fn verify(&self, digest: &Digest, signature: &Signature) -> Result<()> {
+        verify(self, digest, signature)
+    }
+}
+
+impl<T: SchnorrVerifier + ?Sized> SchnorrVerifier for &T {
+    #[inline]
+    fn verify(&self, digest: &Digest, signature: &Signature) -> Result<()> {
+        (**self).verify(digest, signature)
+    }
+}
+
 pub(crate) fn sign_seckey_raw(
     sk: &ffi::decaf448_seckey_t,
     digest: &Digest,
@@ -225,15 +279,15 @@ pub(crate) fn sign_seckey_raw(
 /// Passing `aux_rand = None` yields the same deterministic signature as
 /// `Some(&[0u8; 32])`.
 pub fn sign(sk: &SecretKey, digest: &Digest, aux_rand: Option<&AuxRand>) -> Result<Signature> {
-    sign_seckey_raw(&sk.0, digest, aux_rand)
+    sign_seckey_raw(sk.as_ffi(), digest, aux_rand)
 }
 
 /// Strictly verifies a 112-byte `(R || s)` Schnorr [`Signature`] over a 32-byte
 /// `digest` against [`PublicKey`] `pk`.
 pub fn verify(pk: &PublicKey, digest: &Digest, sig: &Signature) -> Result<()> {
     let raw_digest = ffi::schnorr448_digest_t { bytes: *digest };
-    // SAFETY: `pk.0`, `raw_digest`, and `sig.0` are valid stack structs.
-    let rc = unsafe { ffi::schnorr448_verify(&pk.0, &raw_digest, &sig.0) };
+    // SAFETY: `pk.as_ffi()`, `raw_digest`, and `sig.0` are valid structs.
+    let rc = unsafe { ffi::schnorr448_verify(pk.as_ffi(), &raw_digest, &sig.0) };
     if rc != ffi::SCHNORR448_OK {
         return Err(Error::from_proto_status(rc, true));
     }
@@ -247,7 +301,7 @@ pub fn verify(pk: &PublicKey, digest: &Digest, sig: &Signature) -> Result<()> {
 /// [`Error::InvalidSignature`] if `R` is non-canonical or `s >= l`, or
 /// [`Error::VerificationFailed`] if `s * G != R + e * P`.
 pub fn verify_raw(
-    pk: &[u8; PUBLIC_KEY_LEN],
+    pk: &[u8; PublicKey::LEN],
     digest: &Digest,
     sig: &[u8; SIGNATURE_LEN],
 ) -> Result<()> {

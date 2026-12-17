@@ -3,7 +3,7 @@
 //!
 //! Aggregated MuSig2* signatures use the same 112-byte [`Signature`] format as
 //! single-signer signatures. Verify the result with [`crate::verify`] or
-//! [`PublicKey::verify`].
+//! [`crate::SchnorrVerifier::verify`].
 //!
 //! Build [`KeyAggContext`] locally from the agreed ordered signer list and
 //! tweaks; never accept a serialized context or session from an untrusted party.
@@ -24,12 +24,11 @@ use core::{
     str::FromStr,
 };
 
+use ::decaf448::{Element, PublicKey, Scalar, SecretKey, Tweak};
 use schnorr448_ffi as ffi;
 
 use crate::{
-    AuxRand, Digest, Error, PublicKey, Result, SecretKey, Signature, Tweak,
-    decaf448::{ELEMENT_LEN, SCALAR_LEN},
-    keys::{PUBLIC_KEY_LEN, TWEAK_LEN},
+    AuxRand, Digest, Error, Result, Signature,
     schnorr::SIGNATURE_LEN,
     util::{decode_hex, fmt_hex_lower, fmt_hex_upper, zeroize},
 };
@@ -80,7 +79,8 @@ impl SecNonce {
     /// Returns the signer [`PublicKey`] bound to this secret nonce at generation time.
     #[must_use]
     pub const fn public_key(&self) -> PublicKey {
-        PublicKey(self.0.pk)
+        // SAFETY: `self.0.pk` was validated as canonical and non-identity at `nonce_gen`.
+        unsafe { PublicKey::from_ffi_unchecked(self.0.pk) }
     }
 }
 
@@ -115,18 +115,13 @@ impl PubNonce {
     ///
     /// Rejects non-canonical encodings or identity components with [`Error::InvalidNonce`].
     pub fn from_bytes(bytes: [u8; PUBNONCE_LEN]) -> Result<Self> {
-        let mut r1 = ffi::decaf448_pubkey_t {
-            bytes: [0u8; PUBLIC_KEY_LEN],
-        };
-        let mut r2 = ffi::decaf448_pubkey_t {
-            bytes: [0u8; PUBLIC_KEY_LEN],
-        };
-        r1.bytes.copy_from_slice(&bytes[..PUBLIC_KEY_LEN]);
-        r2.bytes.copy_from_slice(&bytes[PUBLIC_KEY_LEN..]);
-        // SAFETY: `r1` and `r2` are valid stack `decaf448_pubkey_t` structs.
-        let r1_ok = unsafe { ffi::decaf448_pubkey_validate(&r1) == ffi::DECAF448_OK };
-        let r2_ok = unsafe { ffi::decaf448_pubkey_validate(&r2) == ffi::DECAF448_OK };
-        if !r1_ok || !r2_ok {
+        let r1: &[u8; PublicKey::LEN] = bytes[..PublicKey::LEN]
+            .try_into()
+            .expect("pubnonce R1 slice has exact length 56");
+        let r2: &[u8; PublicKey::LEN] = bytes[PublicKey::LEN..]
+            .try_into()
+            .expect("pubnonce R2 slice has exact length 56");
+        if PublicKey::validate(r1).is_err() || PublicKey::validate(r2).is_err() {
             return Err(Error::InvalidNonce);
         }
         Ok(Self(ffi::schnorr448_musig2_pubnonce_t { bytes }))
@@ -236,18 +231,13 @@ impl AggNonce {
     ///
     /// Rejects non-canonical element encodings with [`Error::InvalidNonce`].
     pub fn from_bytes(bytes: [u8; AGGNONCE_LEN]) -> Result<Self> {
-        let mut r1 = ffi::decaf448_element_t {
-            bytes: [0u8; ELEMENT_LEN],
-        };
-        let mut r2 = ffi::decaf448_element_t {
-            bytes: [0u8; ELEMENT_LEN],
-        };
-        r1.bytes.copy_from_slice(&bytes[..ELEMENT_LEN]);
-        r2.bytes.copy_from_slice(&bytes[ELEMENT_LEN..]);
-        // SAFETY: `r1` and `r2` are valid stack `decaf448_element_t` structs.
-        let r1_ok = unsafe { ffi::decaf448_element_validate(&r1) == ffi::DECAF448_OK };
-        let r2_ok = unsafe { ffi::decaf448_element_validate(&r2) == ffi::DECAF448_OK };
-        if !r1_ok || !r2_ok {
+        let r1: &[u8; Element::LEN] = bytes[..Element::LEN]
+            .try_into()
+            .expect("aggnonce R1 slice has exact length 56");
+        let r2: &[u8; Element::LEN] = bytes[Element::LEN..]
+            .try_into()
+            .expect("aggnonce R2 slice has exact length 56");
+        if Element::validate(r1).is_err() || Element::validate(r2).is_err() {
             return Err(Error::InvalidNonce);
         }
         Ok(Self(ffi::schnorr448_musig2_aggnonce_t { bytes }))
@@ -353,10 +343,7 @@ impl PartialSignature {
     ///
     /// Rejects non-canonical scalars (`>= l`) with [`Error::InvalidPartialSig`].
     pub fn from_bytes(bytes: [u8; PARTIAL_SIG_LEN]) -> Result<Self> {
-        let s = ffi::decaf448_scalar_t { bytes };
-        // SAFETY: `s` is a valid stack `decaf448_scalar_t`.
-        let ok = unsafe { ffi::decaf448_scalar_validate(&s) == ffi::DECAF448_OK };
-        if !ok {
+        if Scalar::validate(&bytes).is_err() {
             return Err(Error::InvalidPartialSig);
         }
         Ok(Self(ffi::schnorr448_musig2_psig_t { bytes }))
@@ -482,16 +469,16 @@ impl KeyAggContext {
     pub fn apply_tweak(&self, tweak: &Tweak) -> Result<Self> {
         let mut out = ffi::schnorr448_musig2_keyagg_ctx_t {
             agg_pubkey: ffi::decaf448_pubkey_t {
-                bytes: [0u8; PUBLIC_KEY_LEN],
+                bytes: [0u8; PublicKey::LEN],
             },
             tweak_acc: ffi::decaf448_tweak_t {
-                bytes: [0u8; TWEAK_LEN],
+                bytes: [0u8; Tweak::LEN],
             },
             keyagg_list_hash: [0u8; 32],
-            second_key: [0u8; PUBLIC_KEY_LEN],
+            second_key: [0u8; PublicKey::LEN],
         };
-        // SAFETY: `self.0` and `tweak.0` are validated; `out` is a valid stack struct.
-        let rc = unsafe { ffi::schnorr448_musig2_apply_tweak(&mut out, &self.0, &tweak.0) };
+        // SAFETY: `self.0` and `tweak.as_ffi()` are validated; `out` is a valid stack struct.
+        let rc = unsafe { ffi::schnorr448_musig2_apply_tweak(&mut out, &self.0, tweak.as_ffi()) };
         if rc != ffi::SCHNORR448_OK {
             zeroize(&mut out.tweak_acc.bytes);
             return Err(Error::from_proto_status(rc, true));
@@ -502,13 +489,15 @@ impl KeyAggContext {
     /// Returns the current (possibly tweaked) aggregate [`PublicKey`] `Q`.
     #[must_use]
     pub const fn aggregate_public_key(&self) -> PublicKey {
-        PublicKey(self.0.agg_pubkey)
+        // SAFETY: `self.0.agg_pubkey` is guaranteed canonical and non-identity.
+        unsafe { PublicKey::from_ffi_unchecked(self.0.agg_pubkey) }
     }
 
     /// Returns the accumulated additive [`Tweak`] scalar `tacc` mod `l`.
     #[must_use]
     pub const fn tweak_acc(&self) -> Tweak {
-        Tweak(self.0.tweak_acc)
+        // SAFETY: `self.0.tweak_acc` is guaranteed canonical in `[0, l - 1]`.
+        unsafe { Tweak::from_ffi_unchecked(self.0.tweak_acc) }
     }
 
     /// Returns the 32-byte tagged SHA-256 hash `L` of the participant public-key list.
@@ -541,32 +530,23 @@ impl KeyAggContext {
     /// and tweaks before relying on data received from another party.
     pub fn from_bytes(bytes: [u8; KEYAGG_CTX_LEN]) -> Result<Self> {
         let mut agg_pubkey = ffi::decaf448_pubkey_t {
-            bytes: [0u8; PUBLIC_KEY_LEN],
+            bytes: [0u8; PublicKey::LEN],
         };
         let mut tweak_acc = ffi::decaf448_tweak_t {
-            bytes: [0u8; TWEAK_LEN],
+            bytes: [0u8; Tweak::LEN],
         };
         let mut keyagg_list_hash = [0u8; 32];
-        let mut second_key = [0u8; PUBLIC_KEY_LEN];
+        let mut second_key = [0u8; PublicKey::LEN];
 
         agg_pubkey.bytes.copy_from_slice(&bytes[0..56]);
         tweak_acc.bytes.copy_from_slice(&bytes[56..112]);
         keyagg_list_hash.copy_from_slice(&bytes[112..144]);
         second_key.copy_from_slice(&bytes[144..200]);
 
-        let tacc_scalar = ffi::decaf448_scalar_t {
-            bytes: tweak_acc.bytes,
-        };
-        // SAFETY: All inputs are valid stack structs.
-        let pk_ok = unsafe { ffi::decaf448_pubkey_validate(&agg_pubkey) == ffi::DECAF448_OK };
-        let tacc_ok = unsafe { ffi::decaf448_scalar_validate(&tacc_scalar) == ffi::DECAF448_OK };
-        let second_ok = if second_key == [0u8; PUBLIC_KEY_LEN] {
-            true
-        } else {
-            let sk2 = ffi::decaf448_pubkey_t { bytes: second_key };
-            // SAFETY: `sk2` is a valid stack `decaf448_pubkey_t`.
-            unsafe { ffi::decaf448_pubkey_validate(&sk2) == ffi::DECAF448_OK }
-        };
+        let pk_ok = PublicKey::validate(&agg_pubkey.bytes).is_ok();
+        let tacc_ok = Tweak::validate(&tweak_acc.bytes).is_ok();
+        let second_ok =
+            second_key == [0u8; PublicKey::LEN] || PublicKey::validate(&second_key).is_ok();
         if !pk_ok || !tacc_ok || !second_ok {
             return Err(Error::InvalidContext);
         }
@@ -611,13 +591,13 @@ impl Session {
         let mut out = ffi::schnorr448_musig2_session_t {
             keyagg_ctx: ctx.0,
             nonce_coeff: ffi::decaf448_scalar_t {
-                bytes: [0u8; SCALAR_LEN],
+                bytes: [0u8; Scalar::LEN],
             },
             final_nonce: ffi::decaf448_pubkey_t {
-                bytes: [0u8; PUBLIC_KEY_LEN],
+                bytes: [0u8; PublicKey::LEN],
             },
             challenge: ffi::decaf448_scalar_t {
-                bytes: [0u8; SCALAR_LEN],
+                bytes: [0u8; Scalar::LEN],
             },
         };
         // SAFETY: `out`, `ctx.0`, `aggnonce.0`, and `raw_digest` are valid stack structs.
@@ -639,7 +619,8 @@ impl Session {
     /// Returns the final effective nonce commitment `R` for this signing session.
     #[must_use]
     pub const fn final_nonce(&self) -> PublicKey {
-        PublicKey(self.0.final_nonce)
+        // SAFETY: `self.0.final_nonce` is guaranteed canonical and non-identity.
+        unsafe { PublicKey::from_ffi_unchecked(self.0.final_nonce) }
     }
 
     /// Produces a 56-byte [`PartialSignature`] for this session, consuming `secnonce` by value.
@@ -651,10 +632,10 @@ impl Session {
         let mut out = ffi::schnorr448_musig2_psig_t {
             bytes: [0u8; PARTIAL_SIG_LEN],
         };
-        // SAFETY: `out`, `secnonce.0`, `sk.0`, and `self.0` are valid stack structs.
+        // SAFETY: `out`, `secnonce.0`, `sk.as_ffi()`, and `self.0` are valid structs.
         // `secnonce.0` is unconditionally wiped inside C and again on `Drop`.
         let rc = unsafe {
-            ffi::schnorr448_musig2_partial_sign(&mut out, &mut secnonce.0, &sk.0, &self.0)
+            ffi::schnorr448_musig2_partial_sign(&mut out, &mut secnonce.0, sk.as_ffi(), &self.0)
         };
         drop(secnonce);
         if rc != ffi::SCHNORR448_OK {
@@ -671,9 +652,10 @@ impl Session {
         pubnonce: &PubNonce,
         pk: &PublicKey,
     ) -> Result<()> {
-        // SAFETY: `psig.0`, `pubnonce.0`, `pk.0`, and `self.0` are valid stack structs.
-        let rc =
-            unsafe { ffi::schnorr448_musig2_partial_verify(&psig.0, &pubnonce.0, &pk.0, &self.0) };
+        // SAFETY: `psig.0`, `pubnonce.0`, `pk.as_ffi()`, and `self.0` are valid structs.
+        let rc = unsafe {
+            ffi::schnorr448_musig2_partial_verify(&psig.0, &pubnonce.0, pk.as_ffi(), &self.0)
+        };
         if rc != ffi::SCHNORR448_OK {
             return Err(Error::from_proto_status(rc, true));
         }
@@ -761,13 +743,13 @@ pub fn key_agg(pubkeys: &[PublicKey]) -> Result<KeyAggContext> {
     }
     let mut out = ffi::schnorr448_musig2_keyagg_ctx_t {
         agg_pubkey: ffi::decaf448_pubkey_t {
-            bytes: [0u8; PUBLIC_KEY_LEN],
+            bytes: [0u8; PublicKey::LEN],
         },
         tweak_acc: ffi::decaf448_tweak_t {
-            bytes: [0u8; TWEAK_LEN],
+            bytes: [0u8; Tweak::LEN],
         },
         keyagg_list_hash: [0u8; 32],
-        second_key: [0u8; PUBLIC_KEY_LEN],
+        second_key: [0u8; PublicKey::LEN],
     };
     // SAFETY: `PublicKey` is `#[repr(transparent)]` over `decaf448_pubkey_t`,
     // `pubkeys` is non-empty, and `out` is a valid stack struct.
@@ -795,11 +777,11 @@ pub fn nonce_gen(
         bytes: *session_rand,
     };
     let sk_ptr = match opts.seckey {
-        Some(sk) => ptr::from_ref(&sk.0),
+        Some(sk) => ptr::from_ref(sk.as_ffi()),
         None => ptr::null(),
     };
     let aggpk_ptr = match opts.agg_pubkey {
-        Some(aggpk) => ptr::from_ref(&aggpk.0),
+        Some(aggpk) => ptr::from_ref(aggpk.as_ffi()),
         None => ptr::null(),
     };
     let raw_digest = opts.digest.map(|d| ffi::schnorr448_digest_t { bytes: *d });
@@ -814,20 +796,20 @@ pub fn nonce_gen(
 
     let mut out_sn = ffi::schnorr448_musig2_secnonce_t {
         k1: ffi::decaf448_scalar_t {
-            bytes: [0u8; SCALAR_LEN],
+            bytes: [0u8; Scalar::LEN],
         },
         k2: ffi::decaf448_scalar_t {
-            bytes: [0u8; SCALAR_LEN],
+            bytes: [0u8; Scalar::LEN],
         },
         pk: ffi::decaf448_pubkey_t {
-            bytes: [0u8; PUBLIC_KEY_LEN],
+            bytes: [0u8; PublicKey::LEN],
         },
     };
     let mut out_pn = ffi::schnorr448_musig2_pubnonce_t {
         bytes: [0u8; PUBNONCE_LEN],
     };
 
-    // SAFETY: All required pointers point to valid stack structs; optional pointers are
+    // SAFETY: All required pointers point to valid structs; optional pointers are
     // either null or valid for the duration of the call (`extra_ptr == null` only when
     // `extra_len == 0`).
     let rc = unsafe {
@@ -836,7 +818,7 @@ pub fn nonce_gen(
             &mut out_pn,
             &raw_rand,
             sk_ptr,
-            &pk.0,
+            pk.as_ffi(),
             aggpk_ptr,
             digest_ptr,
             extra_ptr,
@@ -872,7 +854,7 @@ pub fn counter_nonce_gen(
     extra_in: Option<&[u8]>,
 ) -> Result<(SecNonce, PubNonce)> {
     let aggpk_ptr = match agg_pubkey {
-        Some(aggpk) => ptr::from_ref(&aggpk.0),
+        Some(aggpk) => ptr::from_ref(aggpk.as_ffi()),
         None => ptr::null(),
     };
     let raw_digest = digest.map(|d| ffi::schnorr448_digest_t { bytes: *d });
@@ -887,20 +869,20 @@ pub fn counter_nonce_gen(
 
     let mut out_sn = ffi::schnorr448_musig2_secnonce_t {
         k1: ffi::decaf448_scalar_t {
-            bytes: [0u8; SCALAR_LEN],
+            bytes: [0u8; Scalar::LEN],
         },
         k2: ffi::decaf448_scalar_t {
-            bytes: [0u8; SCALAR_LEN],
+            bytes: [0u8; Scalar::LEN],
         },
         pk: ffi::decaf448_pubkey_t {
-            bytes: [0u8; PUBLIC_KEY_LEN],
+            bytes: [0u8; PublicKey::LEN],
         },
     };
     let mut out_pn = ffi::schnorr448_musig2_pubnonce_t {
         bytes: [0u8; PUBNONCE_LEN],
     };
 
-    // SAFETY: All required pointers point to valid stack structs; optional pointers are
+    // SAFETY: All required pointers point to valid structs; optional pointers are
     // either null or valid for the duration of the call (`extra_ptr == null` only when
     // `extra_len == 0`).
     let rc = unsafe {
@@ -908,8 +890,8 @@ pub fn counter_nonce_gen(
             &mut out_sn,
             &mut out_pn,
             counter,
-            &sk.0,
-            &pk.0,
+            sk.as_ffi(),
+            pk.as_ffi(),
             aggpk_ptr,
             digest_ptr,
             extra_ptr,
@@ -1003,7 +985,7 @@ pub fn deterministic_sign(
         ffi::schnorr448_musig2_deterministic_sign(
             &mut out_pn,
             &mut out_psig,
-            &sk.0,
+            sk.as_ffi(),
             &agg_other_nonce.0,
             pubkeys.as_ptr().cast::<ffi::decaf448_pubkey_t>(),
             pubkeys.len(),
@@ -1025,6 +1007,12 @@ pub fn deterministic_sign(
 
 // Compile-time layout assertions guaranteeing sound zero-copy slice FFI casts.
 const _: () = {
+    assert!(size_of::<Scalar>() == size_of::<ffi::decaf448_scalar_t>());
+    assert!(align_of::<Scalar>() == align_of::<ffi::decaf448_scalar_t>());
+    assert!(size_of::<Element>() == size_of::<ffi::decaf448_element_t>());
+    assert!(align_of::<Element>() == align_of::<ffi::decaf448_element_t>());
+    assert!(size_of::<SecretKey>() == size_of::<ffi::decaf448_seckey_t>());
+    assert!(align_of::<SecretKey>() == align_of::<ffi::decaf448_seckey_t>());
     assert!(size_of::<PublicKey>() == size_of::<ffi::decaf448_pubkey_t>());
     assert!(align_of::<PublicKey>() == align_of::<ffi::decaf448_pubkey_t>());
     assert!(size_of::<Tweak>() == size_of::<ffi::decaf448_tweak_t>());

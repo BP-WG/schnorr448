@@ -185,7 +185,7 @@ fn musig2_bip32_watch_only_aggregate_key_tweaking() {
 fn musig2_duplicate_public_keys_tweaked_and_untweaked() {
     let base = make_signers(2, 0x61);
     let digest: Digest = fill_pattern(29, 3);
-    let tweak = Tweak::from_wide_bytes(fill_pattern(67, 17));
+    let tweak = Tweak::from_bytes_wide(&fill_pattern(67, 17));
 
     // [P0, P0, P1], [P0, P1, P1], and [P0, P0] (all keys identical -> second_key sentinel).
     let cases: [Vec<(SecretKey, PublicKey)>; 3] = [
@@ -297,7 +297,7 @@ fn musig2_counter_nonce_gen_and_deterministic_sign() {
     verify(&ctx.aggregate_public_key(), &digest, &sig).unwrap();
 
     // Single-signer deterministic_sign accepts an all-zero identity AggNonce (`cpoint_ext`) and tweaks.
-    let tw = Tweak::from_wide_bytes(fill_pattern(43, 7));
+    let tw = Tweak::from_bytes_wide(&fill_pattern(43, 7));
     let single_ctx = KeyAggContext::aggregate(&[signers[0].1])
         .unwrap()
         .apply_tweak(&tw)

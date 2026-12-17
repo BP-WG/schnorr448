@@ -7,6 +7,7 @@ use schnorr448_ffi as ffi;
 use crate::{
     AuxRand, Digest, Error, PublicKey, Result, SecretKey, Signature, Tweak,
     keys::{PUBLIC_KEY_LEN, SECRET_KEY_LEN, TWEAK_LEN},
+    schnorr::{SchnorrSigner, SchnorrVerifier},
     util::{ct_eq, decode_hex, fmt_hex_lower, fmt_hex_upper, zeroize},
 };
 
@@ -299,9 +300,7 @@ impl ExtendedSecretKey {
     #[must_use]
     pub fn from_parts(seckey: SecretKey, chain_code: ChainCode) -> Self {
         Self(ffi::schnorr448_xprv_t {
-            seckey: ffi::decaf448_seckey_t {
-                bytes: seckey.to_bytes(),
-            },
+            seckey: *seckey.as_ffi(),
             chain_code: chain_code.0,
         })
     }
@@ -320,7 +319,7 @@ impl ExtendedSecretKey {
             Ok(sk) => sk,
             Err(err) => {
                 zeroize(&mut cc_bytes);
-                return Err(err);
+                return Err(err.into());
             }
         };
         let cc = ChainCode::from_bytes(cc_bytes);
@@ -353,7 +352,8 @@ impl ExtendedSecretKey {
     /// Returns a cloned [`SecretKey`] for this extended key.
     #[must_use]
     pub fn secret_key(&self) -> SecretKey {
-        SecretKey(self.0.seckey)
+        // SAFETY: `self.0.seckey` is guaranteed canonical in `[1, l - 1]`.
+        unsafe { SecretKey::from_ffi_unchecked(self.0.seckey) }
     }
 
     /// Borrows the raw 56-byte secret key bytes.
@@ -444,6 +444,13 @@ impl ExtendedSecretKey {
     }
 }
 
+impl SchnorrSigner for ExtendedSecretKey {
+    #[inline]
+    fn sign(&self, digest: &Digest, aux_rand: Option<&AuxRand>) -> Result<Signature> {
+        ExtendedSecretKey::sign(self, digest, aux_rand)
+    }
+}
+
 impl Drop for ExtendedSecretKey {
     fn drop(&mut self) {
         // SAFETY: `self.0` is a valid contiguous 88-byte `#[repr(C)]` struct.
@@ -527,7 +534,7 @@ impl ExtendedPublicKey {
     #[must_use]
     pub const fn from_parts(pubkey: PublicKey, chain_code: ChainCode) -> Self {
         Self(ffi::schnorr448_xpub_t {
-            pubkey: pubkey.0,
+            pubkey: *pubkey.as_ffi(),
             chain_code: chain_code.0,
         })
     }
@@ -560,7 +567,8 @@ impl ExtendedPublicKey {
     /// Returns the 56-byte [`PublicKey`].
     #[must_use]
     pub const fn public_key(&self) -> PublicKey {
-        PublicKey(self.0.pubkey)
+        // SAFETY: `self.0.pubkey` is guaranteed canonical and non-identity.
+        unsafe { PublicKey::from_ffi_unchecked(self.0.pubkey) }
     }
 
     /// Borrows the canonical 56-byte public key bytes.
@@ -634,7 +642,10 @@ impl ExtendedPublicKey {
             zeroize(&mut out_tweak.bytes);
             return Err(Error::from_proto_status(rc, true));
         }
-        Ok((Self(out_xpub), Tweak(out_tweak)))
+        // SAFETY: `schnorr448_bip32_derive_xpub_tweak` outputs a canonical `out_tweak` in `[0, l - 1]`.
+        let tweak = unsafe { Tweak::from_ffi_unchecked(out_tweak) };
+        zeroize(&mut out_tweak.bytes);
+        Ok((Self(out_xpub), tweak))
     }
 
     /// Iteratively derives a descendant [`ExtendedPublicKey`] along an iterator of
@@ -669,7 +680,14 @@ impl ExtendedPublicKey {
 
     /// Verifies a Schnorr `signature` over `digest` against this extended public key.
     pub fn verify(&self, digest: &Digest, signature: &Signature) -> Result<()> {
-        self.public_key().verify(digest, signature)
+        crate::schnorr::verify(&self.public_key(), digest, signature)
+    }
+}
+
+impl SchnorrVerifier for ExtendedPublicKey {
+    #[inline]
+    fn verify(&self, digest: &Digest, signature: &Signature) -> Result<()> {
+        ExtendedPublicKey::verify(self, digest, signature)
     }
 }
 

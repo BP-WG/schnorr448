@@ -341,7 +341,7 @@ Status codes (`schnorr448_status_t`):
 The workspace under `rust/` provides two `#![no_std]`-compatible crates built on top of `decaf448` and `decaf448-ffi` (`v0.2.0`, zero heap allocation, zero duplicate C symbols):
 
 - `rust/schnorr448-ffi`: Raw `#[repr(C)]` FFI bindings for `include/schnorr448.h` (`links = "schnorr448"`), re-exporting all core Decaf448 C ABI types and functions from `decaf448-ffi` (`v0.2.0`). Compiles `libschnorr448.a` automatically into Cargo's `OUT_DIR` via `zig build-lib` (or links a prebuilt archive when `SCHNORR448_LIB_DIR` is set).
-- `rust/schnorr448`: Safe, zero-allocation native Rust API (`SecretKey`, `PublicKey`, `Keypair`, `Tweak`, `Signature`, `ExtendedSecretKey` / `Xprv`, `ExtendedPublicKey` / `Xpub`, `ChildIndex`, `decaf448::{Scalar, Element}`, and `musig2::{SecNonce, PubNonce, AggNonce, PartialSignature, KeyAggContext, Session, NonceGenOptions}`) with bidirectional `From`/`Into` conversions for `::decaf448` (`v0.2.0`), compile-time linear (move-only) `SecNonce`, automatic `Drop` zeroization (`decaf448_zeroize`), constant-time secret comparisons, and redacted `Debug` formatting.
+- `rust/schnorr448`: Safe, zero-allocation native Rust API directly re-exporting `::decaf448::{Element, PublicKey, Scalar, SecretKey, Tweak}` (`v0.2.0`, zero wrapper duplication) and adding `SchnorrSigner` / `SchnorrVerifier` extension traits, `Keypair`, `Signature`, `ExtendedSecretKey` / `Xprv`, `ExtendedPublicKey` / `Xpub`, `ChildIndex`, and `musig2::{SecNonce, PubNonce, AggNonce, PartialSignature, KeyAggContext, Session, NonceGenOptions}` with compile-time linear (move-only) `SecNonce`, automatic `Drop` zeroization (`decaf448_zeroize`), constant-time secret comparisons, and redacted `Debug` formatting.
 
 ```rust
 use schnorr448::{
@@ -566,7 +566,7 @@ Check these eight high-risk MuSig2* invariants line-by-line:
 
 1. Confirm `libschnorr448.a` and `check-embedded` use `.link_libc = false` and are rooted at `src/c_api.zig` (while the public Zig module `schnorr448` is rooted at `src/root.zig`).
 2. Confirm `dual_lib_tests` in `build.zig` links **both** `libdecaf448.a` and `libschnorr448.a` through translated headers and exercises BIP-32 tweak + MuSig2* + `schnorr448_verify`.
-3. Confirm `PublicKey`, `Tweak`, and all `rust/schnorr448/src/musig2.rs` newtypes are `#[repr(transparent)]` with compile-time layout assertions, `SecNonce` is single-use across all language wrappers (move-only in Rust and Swift `~Copyable`; unconditionally zeroized and invalidated in Kotlin, Python, and JavaScript) and wipes on drop/close/finalization, and empty slices never pass dangling pointers across FFI.
+3. Confirm `Scalar`, `Element`, `SecretKey`, `PublicKey`, `Tweak` (in `decaf448`) and all `rust/schnorr448/src/musig2.rs` newtypes are `#[repr(transparent)]` with compile-time layout assertions, `SecNonce` is single-use across all language wrappers (move-only in Rust and Swift `~Copyable`; unconditionally zeroized and invalidated in Kotlin, Python, and JavaScript) and wipes on drop/close/finalization, and empty slices never pass dangling pointers across FFI.
 
 ---
 

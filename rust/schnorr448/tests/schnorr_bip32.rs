@@ -2,15 +2,14 @@
 
 #![allow(missing_docs)]
 
-use core::str::FromStr;
+use core::{any::TypeId, str::FromStr};
 
 use schnorr448::{
-    AuxRand, CHAIN_CODE_LEN, ChainCode, ChildIndex, Digest, EXTENDED_KEY_LEN, Error,
+    AuxRand, CHAIN_CODE_LEN, ChainCode, ChildIndex, Digest, EXTENDED_KEY_LEN, Element, Error,
     ExtendedPublicKey, ExtendedSecretKey, HARDENED_BIT, Keypair, PUBLIC_KEY_LEN, PublicKey,
-    SECRET_KEY_LEN, SIGNATURE_LEN, SecretKey, Signature, TWEAK_LEN, Tweak, Xprv, Xpub,
-    decaf448::{Element, Scalar},
-    derive_child_public, derive_child_secret, master_from_seed, sign, to_extended_public, verify,
-    verify_raw, zeroize,
+    SECRET_KEY_LEN, SIGNATURE_LEN, Scalar, SchnorrSigner, SchnorrVerifier, SecretKey, Signature,
+    TWEAK_LEN, Tweak, Xprv, Xpub, decaf448, derive_child_public, derive_child_secret,
+    master_from_seed, sign, to_extended_public, verify, verify_raw, zeroize,
 };
 
 fn decode_hex<const N: usize>(hex: &str) -> [u8; N] {
@@ -212,7 +211,11 @@ fn schnorr_boundary_keys_malleability_and_bit_flips() {
         scalar_pow446(),
         [0xFFu8; 56],
     ] {
-        assert_eq!(SecretKey::from_bytes(bad_sk), Err(Error::InvalidSecretKey));
+        assert_eq!(
+            SecretKey::from_bytes(bad_sk),
+            Err(decaf448::Error::InvalidSecretKey)
+        );
+        assert_eq!(Keypair::from_bytes(bad_sk), Err(Error::InvalidSecretKey));
     }
 
     // Valid boundary secret keys: 1 and l - 1.
@@ -247,7 +250,10 @@ fn schnorr_boundary_keys_malleability_and_bit_flips() {
         gen_neg_lsb,
         invalid_elem_non_square(),
     ] {
-        assert_eq!(PublicKey::from_bytes(bad_pk), Err(Error::InvalidPublicKey));
+        assert_eq!(
+            PublicKey::from_bytes(bad_pk),
+            Err(decaf448::Error::InvalidPublicKey)
+        );
         assert_eq!(
             verify_raw(&bad_pk, &digest, sig.as_bytes()),
             Err(Error::InvalidPublicKey)
@@ -457,7 +463,7 @@ fn homomorphic_tweaking_and_cancellation() {
 
     // Wide-reduced non-zero tweak preserves homomorphism and signs/verifies.
     let wide = fill_pattern::<112>(73, 19);
-    let tweak = Tweak::from_wide_bytes(wide);
+    let tweak = Tweak::from_bytes_wide(&wide);
     let tweaked_sk = sk.tweak_add(&tweak).unwrap();
     let tweaked_pk = pk.tweak_add(&tweak).unwrap();
     assert_eq!(tweaked_sk.public_key(), tweaked_pk);
@@ -466,29 +472,42 @@ fn homomorphic_tweaking_and_cancellation() {
     let sig = tweaked_sk.sign_deterministic(&digest).unwrap();
     tweaked_pk.verify(&digest, &sig).unwrap();
 
-    // Tweak cancellation: tweak = -sk mod l -> Error::DerivationFailed.
+    // Tweak cancellation: tweak = -sk mod l -> InvalidSecretKey / InvalidPublicKey.
     let cancel_tweak = Tweak::from_scalar(&-&sk.to_scalar());
-    assert_eq!(sk.tweak_add(&cancel_tweak), Err(Error::DerivationFailed));
-    assert_eq!(pk.tweak_add(&cancel_tweak), Err(Error::DerivationFailed));
+    assert_eq!(
+        sk.tweak_add(&cancel_tweak),
+        Err(decaf448::Error::InvalidSecretKey)
+    );
+    assert_eq!(
+        pk.tweak_add(&cancel_tweak),
+        Err(decaf448::Error::InvalidPublicKey)
+    );
+    assert_eq!(
+        Keypair::from(&sk).tweak_add(&cancel_tweak),
+        Err(Error::InvalidSecretKey)
+    );
 
-    // Non-canonical tweak (>= l) -> Error::InvalidTweak.
-    assert_eq!(Tweak::from_bytes(scalar_l()), Err(Error::InvalidTweak));
+    // Non-canonical tweak (>= l) -> InvalidTweak.
+    assert_eq!(
+        Tweak::from_bytes(scalar_l()),
+        Err(decaf448::Error::InvalidTweak)
+    );
 }
 
 #[test]
 fn decaf448_scalar_and_element_group_laws() {
-    let a = Scalar::from_wide_bytes(fill_pattern::<112>(31, 7));
-    let b = Scalar::from_wide_bytes(fill_pattern::<112>(59, 13));
+    let a = Scalar::from_bytes_wide(&fill_pattern::<112>(31, 7));
+    let b = Scalar::from_bytes_wide(&fill_pattern::<112>(59, 13));
     let g = Element::generator();
     let id = Element::identity();
 
     assert!(id.is_identity());
     assert!(!g.is_identity());
     assert_eq!(
-        PublicKey::try_from_element(id),
-        Err(Error::InvalidPublicKey)
+        PublicKey::from_element(id),
+        Err(decaf448::Error::InvalidPublicKey)
     );
-    assert!(PublicKey::try_from_element(g).is_ok());
+    assert!(PublicKey::from_element(g).is_ok());
 
     assert_eq!(Element::scalar_mul_base(&Scalar::zero()), id);
     assert_eq!(Element::scalar_mul_base(&Scalar::one()), g);
@@ -512,7 +531,7 @@ fn serialization_hex_formatting_and_secret_redaction() {
     let sk = xprv.secret_key();
     let pk = xpub.public_key();
     let cc = xpub.chain_code();
-    let kp = sk.keypair();
+    let kp = Keypair::from(&sk);
     let sig = sk.sign_deterministic(&[0x55; 32]).unwrap();
     let tweak = Tweak::from_scalar(&Scalar::one());
 
@@ -522,7 +541,6 @@ fn serialization_hex_formatting_and_secret_redaction() {
         format!("{xprv:?}"),
         format!("{kp:?}"),
         format!("{tweak:?}"),
-        format!("{:?}", sk.to_scalar()),
     ] {
         assert!(dbg.contains("[REDACTED]"), "unredacted debug output: {dbg}");
     }
@@ -564,14 +582,14 @@ fn serialization_hex_formatting_and_secret_redaction() {
 
     assert_eq!(
         SecretKey::from_slice(&[1u8; 55]),
-        Err(Error::InvalidLength {
+        Err(decaf448::Error::InvalidLength {
             expected: SECRET_KEY_LEN,
             actual: 55,
         })
     );
     assert_eq!(
         PublicKey::from_slice(&[1u8; 57]),
-        Err(Error::InvalidLength {
+        Err(decaf448::Error::InvalidLength {
             expected: PUBLIC_KEY_LEN,
             actual: 57,
         })
@@ -585,15 +603,18 @@ fn serialization_hex_formatting_and_secret_redaction() {
     );
     assert_eq!(
         Tweak::from_slice(&[0u8; 10]),
-        Err(Error::InvalidLength {
+        Err(decaf448::Error::InvalidLength {
             expected: TWEAK_LEN,
             actual: 10,
         })
     );
-    assert_eq!(PublicKey::from_str("deadbeef"), Err(Error::InvalidHex));
+    assert_eq!(
+        PublicKey::from_str("deadbeef"),
+        Err(decaf448::Error::InvalidHex)
+    );
     assert_eq!(
         SecretKey::from_str(&"zz".repeat(SECRET_KEY_LEN)),
-        Err(Error::InvalidHex)
+        Err(decaf448::Error::InvalidHex)
     );
 
     // Explicit zeroize helper check.
@@ -604,32 +625,49 @@ fn serialization_hex_formatting_and_secret_redaction() {
 }
 
 #[test]
-fn decaf448_crate_v0_2_0_interoperability_and_zero_symbol_collision() {
-    let core_sk = ::decaf448::SecretKey::from_bytes_wide(&fill_pattern::<112>(53, 11)).unwrap();
-    let core_pk = core_sk.public_key();
-    let core_tweak = ::decaf448::Tweak::from_bytes_wide(&fill_pattern::<112>(29, 7));
+fn decaf448_direct_type_unification_and_extension_traits() {
+    // `schnorr448` re-exports `::decaf448` primitives directly without wrapper types.
+    assert_eq!(
+        TypeId::of::<SecretKey>(),
+        TypeId::of::<::decaf448::SecretKey>()
+    );
+    assert_eq!(
+        TypeId::of::<PublicKey>(),
+        TypeId::of::<::decaf448::PublicKey>()
+    );
+    assert_eq!(TypeId::of::<Tweak>(), TypeId::of::<::decaf448::Tweak>());
+    assert_eq!(TypeId::of::<Scalar>(), TypeId::of::<::decaf448::Scalar>());
+    assert_eq!(TypeId::of::<Element>(), TypeId::of::<::decaf448::Element>());
 
-    let sk = SecretKey::from(&core_sk);
-    let pk = PublicKey::from(core_pk);
-    let tweak = Tweak::from(&core_tweak);
-    assert_eq!(sk.public_key(), pk);
+    fn sign_and_verify_generic<S: SchnorrSigner, V: SchnorrVerifier>(
+        signer: S,
+        verifier: V,
+        digest: &Digest,
+        aux: &AuxRand,
+    ) {
+        let sig_h = signer.sign_hedged(digest, aux).unwrap();
+        let sig_d = signer.sign_deterministic(digest).unwrap();
+        verifier.verify(digest, &sig_h).unwrap();
+        verifier.verify(digest, &sig_d).unwrap();
+    }
 
-    let digest: Digest = fill_pattern(31, 9);
+    let sk = ::decaf448::SecretKey::from_bytes_wide(&fill_pattern::<112>(53, 11)).unwrap();
+    let tweak = ::decaf448::Tweak::from_bytes_wide(&fill_pattern::<112>(29, 7));
     let tweaked_sk = sk.tweak_add(&tweak).unwrap();
-    let tweaked_pk = PublicKey::from(core_pk.tweak_add(&core_tweak).unwrap());
+    let tweaked_pk = sk.public_key().tweak_add(&tweak).unwrap();
     assert_eq!(tweaked_sk.public_key(), tweaked_pk);
 
-    let sig = tweaked_sk.sign_hedged(&digest, &[0x42; 32]).unwrap();
-    tweaked_pk.verify(&digest, &sig).unwrap();
+    let digest: Digest = fill_pattern(31, 9);
+    let aux = [0x42u8; 32];
 
-    // Round-trip conversions back into `::decaf448` types.
-    let back_sk: ::decaf448::SecretKey = tweaked_sk.into();
-    let back_pk: ::decaf448::PublicKey = tweaked_pk.into();
-    assert_eq!(back_sk.public_key(), back_pk);
+    // Generic extension traits work across SecretKey/PublicKey, &T, Keypair, and Xprv/Xpub.
+    sign_and_verify_generic::<&SecretKey, &PublicKey>(&tweaked_sk, &tweaked_pk, &digest, &aux);
+    sign_and_verify_generic(tweaked_sk.clone(), tweaked_pk, &digest, &aux);
 
-    let core_scalar = core_sk.to_scalar();
-    let proto_scalar = Scalar::from(&core_scalar);
-    let core_elem = ::decaf448::Element::scalar_mul_base(&core_scalar);
-    let proto_elem = Element::from(core_elem);
-    assert_eq!(Element::scalar_mul_base(&proto_scalar), proto_elem);
+    let kp = Keypair::from(&tweaked_sk);
+    sign_and_verify_generic(&kp, &kp, &digest, &aux);
+
+    let xprv = Xprv::master_from_seed(&fill_pattern::<32>(71, 13)).unwrap();
+    let xpub = xprv.to_extended_public();
+    sign_and_verify_generic(&xprv, xpub, &digest, &aux);
 }

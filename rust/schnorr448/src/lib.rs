@@ -41,23 +41,24 @@
 #[cfg(any(feature = "std", test))]
 extern crate std;
 
+pub use ::decaf448;
 pub use schnorr448_ffi as ffi;
 
 pub mod bip32;
-pub mod decaf448;
 mod error;
 pub mod keys;
 pub mod musig2;
 pub mod schnorr;
 mod util;
 
+pub use ::decaf448::{Element, PublicKey, Scalar, SecretKey, Tweak};
 pub use bip32::{
     CHAIN_CODE_LEN, ChainCode, ChildIndex, EXTENDED_KEY_LEN, ExtendedPublicKey, ExtendedSecretKey,
     HARDENED_BIT, MIN_SEED_LEN, Xprv, Xpub, derive_child_public, derive_child_public_with_tweak,
     derive_child_secret, master_from_seed, to_extended_public,
 };
 pub use error::{Error, Result};
-pub use keys::{Keypair, PUBLIC_KEY_LEN, PublicKey, SECRET_KEY_LEN, SecretKey, TWEAK_LEN, Tweak};
+pub use keys::{Keypair, PUBLIC_KEY_LEN, SECRET_KEY_LEN, TWEAK_LEN};
 pub use musig2::{
     AGGNONCE_LEN, AggNonce, KEYAGG_CTX_LEN, KeyAggContext, NonceGenOptions, PARTIAL_SIG_LEN,
     PUBNONCE_LEN, PartialSignature, PubNonce, SECNONCE_LEN, SESSION_LEN, SESSION_RAND_LEN,
@@ -65,6 +66,7 @@ pub use musig2::{
     nonce_gen, sort_pubkeys,
 };
 pub use schnorr::{
-    AUX_RAND_LEN, AuxRand, DIGEST_LEN, Digest, SIGNATURE_LEN, Signature, sign, verify, verify_raw,
+    AUX_RAND_LEN, AuxRand, DIGEST_LEN, Digest, SIGNATURE_LEN, SchnorrSigner, SchnorrVerifier,
+    Signature, sign, verify, verify_raw,
 };
 pub use util::zeroize;

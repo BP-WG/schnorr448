@@ -2,10 +2,7 @@
 //! encodings through the safe Rust API and the linked C ABI.
 //! B.3 supplies additional encoded points only. The dependency has no MAP API.
 
-use schnorr448::{
-    AggNonce, Error, PubNonce, PublicKey, Signature,
-    decaf448::{Element, Scalar},
-};
+use schnorr448::{AggNonce, Element, Error, PubNonce, PublicKey, Scalar, Signature, decaf448};
 
 fn vectors(section: &str, count: usize) -> Vec<[u8; 56]> {
     let rows: Vec<_> = include_str!("rfc9496.txt")
@@ -44,7 +41,10 @@ fn b1_multiples_of_the_generator_and_identity_rules() {
         assert_eq!(multiple.to_bytes(), bytes);
         assert_eq!(point.is_identity(), i == 0);
         if i == 0 {
-            assert_eq!(PublicKey::from_bytes(bytes), Err(Error::InvalidPublicKey));
+            assert_eq!(
+                PublicKey::from_bytes(bytes),
+                Err(decaf448::Error::InvalidPublicKey)
+            );
         } else {
             assert_eq!(PublicKey::from_bytes(bytes).unwrap().to_bytes(), bytes);
         }
@@ -56,15 +56,21 @@ fn b1_multiples_of_the_generator_and_identity_rules() {
                 assert_eq!(PubNonce::from_bytes(pair).unwrap().to_bytes(), pair);
             }
         }
-        sum = sum + g;
+        sum += g;
     }
 }
 
 #[test]
 fn b2_invalid_encodings_in_each_protocol_role() {
     for bad in vectors("B.2", 21) {
-        assert_eq!(Element::from_bytes(bad), Err(Error::InvalidElement));
-        assert_eq!(PublicKey::from_bytes(bad), Err(Error::InvalidPublicKey));
+        assert_eq!(
+            Element::from_bytes(bad),
+            Err(decaf448::Error::InvalidElement)
+        );
+        assert_eq!(
+            PublicKey::from_bytes(bad),
+            Err(decaf448::Error::InvalidPublicKey)
+        );
         assert_eq!(
             Signature::from_components(bad, [0; 56]),
             Err(Error::InvalidSignature)
@@ -91,7 +97,7 @@ fn b3_encoded_outputs_round_trip_through_group_operations() {
 fn decaf_requires_exactly_56_bytes() {
     for length in [0, 32, 55, 57, 112] {
         let input = &[0; 112][..length];
-        let err = Error::InvalidLength {
+        let err = decaf448::Error::InvalidLength {
             expected: 56,
             actual: length,
         };
