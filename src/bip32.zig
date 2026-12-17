@@ -78,6 +78,13 @@ const HARDENED_PREFIX: [1]u8 = .{0x00};
 const NORMAL_PREFIX: [1]u8 = .{0x01};
 const CHAIN_COUNTER: [1]u8 = .{0x01};
 
+/// Precomputed HMAC-SHA256 inner/outer midstates for the public constant domain
+/// key `tags.bip32_master` (zero secret material; mirrors `hash.taggedInit`).
+const MASTER_HMAC: hash.HmacState = blk: {
+    @setEvalBranchQuota(100_000);
+    break :blk hash.HmacState.init(hash.tags.bip32_master);
+};
+
 /// Derives a master extended secret key (`xprv`) from a caller-provided `seed`.
 ///
 /// Transcript:
@@ -91,14 +98,17 @@ const CHAIN_COUNTER: [1]u8 = .{0x01};
 pub fn masterFromSeed(seed: []const u8) Error!ExtendedSecretKey {
     if (seed.len < MIN_SEED_LEN) return error.InvalidSeed;
 
-    var prk = hash.hmacSha256(hash.tags.bip32_master, &.{seed});
-    defer std.crypto.secureZero(u8, &prk);
+    var prk: [32]u8 align(@alignOf(usize)) = MASTER_HMAC.mac(&.{seed});
+    defer hash.wipeAligned(32, &prk);
 
-    var sk_scalar = hash.expandHmacToScalar(prk, hash.tags.bip32_tweak);
+    var prk_hmac = hash.HmacState.init(&prk);
+    defer prk_hmac.zeroize();
+
+    var sk_scalar = prk_hmac.expandToScalar(hash.tags.bip32_tweak);
     defer sk_scalar.zeroize();
     if (sk_scalar.isZero()) return error.DerivationFailed;
 
-    const cc = hash.hmacSha256(&prk, &.{ hash.tags.bip32_chain, &CHAIN_COUNTER });
+    const cc = prk_hmac.mac(&.{ hash.tags.bip32_chain, &CHAIN_COUNTER });
     return .{
         .seckey = sk_scalar.toBytes(),
         .chain_code = cc,
@@ -125,25 +135,31 @@ pub fn toExtendedPublic(xprv: ExtendedSecretKey) Error!ExtendedPublicKey {
 /// `error.DerivationFailed` if `(parent.seckey + tweak) mod l == 0`.
 /// Wipes `PRK`, `tweak`, and serialized tweak bytes via `defer` on all exit paths.
 pub fn deriveChildSecret(parent: ExtendedSecretKey, index: u32) Error!ExtendedSecretKey {
+    var parent_sk = decaf448.Scalar.fromBytesCanonical(parent.seckey) catch return error.InvalidSecretKey;
+    defer parent_sk.zeroize();
+    if (parent_sk.isZero()) return error.InvalidSecretKey;
+
     var idx_be: [4]u8 = undefined;
     std.mem.writeInt(u32, &idx_be, index, .big);
 
-    var prk: [32]u8 = undefined;
-    defer std.crypto.secureZero(u8, &prk);
+    var prk: [32]u8 align(@alignOf(usize)) = undefined;
+    defer hash.wipeAligned(32, &prk);
 
     if (index >= HARDENED_BIT) {
-        decaf448.validateSecretKey(parent.seckey) catch return error.InvalidSecretKey;
         prk = hash.hmacSha256(&parent.chain_code, &.{ &HARDENED_PREFIX, &parent.seckey, &idx_be });
     } else {
-        const pk = decaf448.derivePublicKey(parent.seckey) catch return error.InvalidSecretKey;
+        const pk = decaf448.Element.scalarMulBase(parent_sk).encode();
         prk = hash.hmacSha256(&parent.chain_code, &.{ &NORMAL_PREFIX, &pk, &idx_be });
     }
 
-    var tweak = hash.expandHmacToScalar(prk, hash.tags.bip32_tweak);
+    var prk_hmac = hash.HmacState.init(&prk);
+    defer prk_hmac.zeroize();
+
+    var tweak = prk_hmac.expandToScalar(hash.tags.bip32_tweak);
     defer tweak.zeroize();
 
-    const child_sk = try applyTweakSecret(parent.seckey, tweak);
-    const child_cc = hash.hmacSha256(&prk, &.{ hash.tags.bip32_chain, &CHAIN_COUNTER });
+    const child_sk = try applyTweakSecret(parent_sk, tweak);
+    const child_cc = prk_hmac.mac(&.{ hash.tags.bip32_chain, &CHAIN_COUNTER });
     return .{
         .seckey = child_sk,
         .chain_code = child_cc,
@@ -161,19 +177,23 @@ pub fn deriveChildSecret(parent: ExtendedSecretKey, index: u32) Error!ExtendedSe
 /// Wipes `PRK`, `tweak`, and internal tweak scratch bytes via `defer` on all exit paths.
 pub fn deriveChildPublicWithTweak(parent: ExtendedPublicKey, index: u32) Error!DerivedPublicChild {
     if (index >= HARDENED_BIT) return error.HardenedPublicDerivation;
-    decaf448.validatePublicKey(parent.pubkey) catch return error.InvalidPublicKey;
+    const parent_pt = decaf448.Element.decode(parent.pubkey) catch return error.InvalidPublicKey;
+    if (parent_pt.isIdentity()) return error.InvalidPublicKey;
 
     var idx_be: [4]u8 = undefined;
     std.mem.writeInt(u32, &idx_be, index, .big);
 
-    var prk = hash.hmacSha256(&parent.chain_code, &.{ &NORMAL_PREFIX, &parent.pubkey, &idx_be });
-    defer std.crypto.secureZero(u8, &prk);
+    var prk: [32]u8 align(@alignOf(usize)) = hash.hmacSha256(&parent.chain_code, &.{ &NORMAL_PREFIX, &parent.pubkey, &idx_be });
+    defer hash.wipeAligned(32, &prk);
 
-    var tweak = hash.expandHmacToScalar(prk, hash.tags.bip32_tweak);
+    var prk_hmac = hash.HmacState.init(&prk);
+    defer prk_hmac.zeroize();
+
+    var tweak = prk_hmac.expandToScalar(hash.tags.bip32_tweak);
     defer tweak.zeroize();
 
-    const child_pk = try applyTweakPublic(parent.pubkey, tweak);
-    const child_cc = hash.hmacSha256(&prk, &.{ hash.tags.bip32_chain, &CHAIN_COUNTER });
+    const child_pk = try applyTweakPublic(parent_pt, tweak);
+    const child_cc = prk_hmac.mac(&.{ hash.tags.bip32_chain, &CHAIN_COUNTER });
     return .{
         .xpub = .{
             .pubkey = child_pk,
@@ -188,27 +208,26 @@ pub fn deriveChildPublicWithTweak(parent: ExtendedPublicKey, index: u32) Error!D
 /// Delegates to `deriveChildPublicWithTweak` and wipes the discarded tweak scalar
 /// via `defer std.crypto.secureZero` before returning `xpub`.
 pub fn deriveChildPublic(parent: ExtendedPublicKey, index: u32) Error!ExtendedPublicKey {
-    var derived = try deriveChildPublicWithTweak(parent, index);
-    defer std.crypto.secureZero(u8, &derived.tweak);
+    var derived: DerivedPublicChild align(@alignOf(usize)) = try deriveChildPublicWithTweak(parent, index);
+    defer hash.wipeAligned(56, @alignCast(&derived.tweak));
     return derived.xpub;
 }
 
-/// Adds canonical `tweak` to an already-validated secret key `sk` modulo `l`.
-/// Because both `sk` and `tweak` are canonical, any failure from `tweakAddSecret`
-/// is strictly zero cancellation, mapped to `error.DerivationFailed`.
-fn applyTweakSecret(sk: decaf448.SecretKey, tweak: decaf448.Scalar) Error!decaf448.SecretKey {
-    var tweak_bytes: decaf448.Tweak = tweak.toBytes();
-    defer std.crypto.secureZero(u8, &tweak_bytes);
-    return decaf448.tweakAddSecret(sk, tweak_bytes) catch return error.DerivationFailed;
+/// Adds canonical `tweak` to an already-validated secret scalar `parent_sk` modulo `l`,
+/// returning `error.DerivationFailed` on zero cancellation and wiping intermediate limbs.
+fn applyTweakSecret(parent_sk: decaf448.Scalar, tweak: decaf448.Scalar) Error!decaf448.SecretKey {
+    var sum = parent_sk.add(tweak);
+    defer sum.zeroize();
+    if (sum.isZero()) return error.DerivationFailed;
+    return sum.toBytes();
 }
 
-/// Adds `tweak * G` to an already-validated public key `pk`.
-/// Because both `pk` and `tweak` are canonical, any failure from `tweakAddPublic`
-/// is strictly identity cancellation, mapped to `error.DerivationFailed`.
-fn applyTweakPublic(pk: decaf448.PublicKey, tweak: decaf448.Scalar) Error!decaf448.PublicKey {
-    var tweak_bytes: decaf448.Tweak = tweak.toBytes();
-    defer std.crypto.secureZero(u8, &tweak_bytes);
-    return decaf448.tweakAddPublic(pk, tweak_bytes) catch return error.DerivationFailed;
+/// Adds `tweak * G` to an already-decoded non-identity public key `parent_pt`,
+/// returning `error.DerivationFailed` on identity cancellation.
+fn applyTweakPublic(parent_pt: decaf448.Element, tweak: decaf448.Scalar) Error!decaf448.PublicKey {
+    const child_pt = parent_pt.add(decaf448.Element.scalarMulBase(tweak));
+    if (child_pt.isIdentity()) return error.DerivationFailed;
+    return child_pt.encode();
 }
 
 // ============================================================================
@@ -608,15 +627,16 @@ test "tweak cancellation maps deterministically to DerivationFailed" {
 
     for (test_sks) |sk| {
         const pk = try decaf448.derivePublicKey(sk);
+        const pt = try decaf448.Element.decode(pk);
         const x = try decaf448.Scalar.fromBytesCanonical(sk);
         const cancel_tweak = x.neg(); // tweak = -sk (mod l)
 
-        try testing.expectError(error.DerivationFailed, applyTweakSecret(sk, cancel_tweak));
-        try testing.expectError(error.DerivationFailed, applyTweakPublic(pk, cancel_tweak));
+        try testing.expectError(error.DerivationFailed, applyTweakSecret(x, cancel_tweak));
+        try testing.expectError(error.DerivationFailed, applyTweakPublic(pt, cancel_tweak));
 
         // Zero tweak is a valid no-op preserving both secret and public keys.
-        try testing.expectEqual(sk, try applyTweakSecret(sk, decaf448.Scalar.zero));
-        try testing.expectEqual(pk, try applyTweakPublic(pk, decaf448.Scalar.zero));
+        try testing.expectEqual(sk, try applyTweakSecret(x, decaf448.Scalar.zero));
+        try testing.expectEqual(pk, try applyTweakPublic(pt, decaf448.Scalar.zero));
     }
 }
 

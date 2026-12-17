@@ -22,29 +22,29 @@ Measured on **Apple M3 Max** (`aarch64-macos`, Zig `0.17.1`, `-Doptimize=Release
 | Operation | `v0.1.0` Median | `v0.2.0` Median | `v0.2.0` Throughput | Speedup |
 | --- | ---: | ---: | ---: | ---: |
 | **Single-Signer Schnorr (`112 B` `R \|\| s`)** | | | | |
-| `schnorr.sign (deterministic)` | `1,084.79 us` | **`70.44 us`** | `14,196 ops/s` | **15.40x** |
-| `schnorr.sign (hedged)` | `1,086.65 us` | **`70.40 us`** | `14,204 ops/s` | **15.44x** |
-| `schnorr.verify` | `1,087.69 us` | **`124.02 us`** | `8,063 ops/s` | **8.77x** |
+| `schnorr.sign (deterministic)` | `1,084.79 us` | **`70.41 us`** | `14,203 ops/s` | **15.41x** |
+| `schnorr.sign (hedged)` | `1,086.65 us` | **`70.43 us`** | `14,199 ops/s` | **15.43x** |
+| `schnorr.verify` | `1,087.69 us` | **`125.47 us`** | `7,970 ops/s` | **8.67x** |
 | **BIP-32 Hierarchical Key Derivation (`88 B`)** | | | | |
-| `bip32.masterFromSeed (32B)` | `929.0 ns` | **`878.5 ns`** | `1,138,263 ops/s` | **1.06x** |
-| `bip32.deriveChildSecret (hardened)` | `1,030.0 ns` | **`961.3 ns`** | `1,040,222 ops/s` | **1.07x** |
-| `bip32.deriveChildSecret (normal)` | `544.04 us` | **`35.97 us`** | `27,800 ops/s` | **15.12x** |
-| `bip32.deriveChildPublicWithTweak` | `592.31 us` | **`52.08 us`** | `19,200 ops/s` | **11.37x** |
+| `bip32.masterFromSeed (32B)` | `929.0 ns` | **`566.3 ns`** | `1,765,738 ops/s` | **1.64x** |
+| `bip32.deriveChildSecret (hardened)` | `1,030.0 ns` | **`677.4 ns`** | `1,476,205 ops/s` | **1.52x** |
+| `bip32.deriveChildSecret (normal)` | `544.04 us` | **`35.98 us`** | `27,796 ops/s` | **15.12x** |
+| `bip32.deriveChildPublicWithTweak` | `592.31 us` | **`43.99 us`** | `22,734 ops/s` | **13.46x** |
 | **MuSig2\* Multi-Signatures (BIP-0327 over Decaf448)** | | | | |
-| `musig2.keyAgg (2-of-2)` | `592.76 us` | **`106.79 us`** | `9,364 ops/s` | **5.55x** |
-| `musig2.keyAgg (3-of-3)` | `1,138.29 us` | **`194.86 us`** | `5,132 ops/s` | **5.84x** |
-| `musig2.applyTweak` | `613.18 us` | **`59.49 us`** | `16,811 ops/s` | **10.31x** |
-| `musig2.nonceGen (hedged)` | `1,133.76 us` | **`86.49 us`** | `11,562 ops/s` | **13.11x** |
-| `musig2.nonceAgg (2-of-2)` | `145.85 us` | **`49.75 us`** | `20,101 ops/s` | **2.93x** |
-| `musig2.nonceAgg (3-of-3)` | `194.96 us` | **`66.67 us`** | `14,999 ops/s` | **2.92x** |
-| `musig2.sessionInit` | `639.44 us` | **`122.36 us`** | `8,173 ops/s` | **5.23x** |
-| `musig2.partialSign` *(incl. fault self-verify)* | `3,728.20 us` | **`328.21 us`** | `3,047 ops/s` | **11.36x** |
-| `musig2.partialVerify` | `1,702.93 us` | **`237.77 us`** | `4,206 ops/s` | **7.16x** |
-| `musig2.partialSigAgg (2-of-2)` | `72.15 us` | **`24.70 us`** | `40,482 ops/s` | **2.92x** |
-| `musig2.deterministicSign (2-of-2)` | `6,733.76 us` | **`712.67 us`** | `1,403 ops/s` | **9.45x** |
-| `musig2 2-of-2 round-trip (cached ctx)` | `10,584.97 us` | **`1,029.80 us`** | `971 ops/s` | **10.28x** |
-| `musig2 2-of-2 round-trip (full)` | `11,195.91 us` | **`1,134.25 us`** | `882 ops/s` | **9.87x** |
-| `musig2 3-of-3 round-trip (full)` | `16,619.69 us` | **`1,648.08 us`** | `607 ops/s` | **10.08x** |
+| `musig2.keyAgg (2-of-2)` | `592.76 us` | **`106.41 us`** | `9,398 ops/s` | **5.57x** |
+| `musig2.keyAgg (3-of-3)` | `1,138.29 us` | **`196.23 us`** | `5,096 ops/s` | **5.80x** |
+| `musig2.applyTweak` | `613.18 us` | **`51.37 us`** | `19,466 ops/s` | **11.94x** |
+| `musig2.nonceGen (hedged)` | `1,133.76 us` | **`87.02 us`** | `11,492 ops/s` | **13.03x** |
+| `musig2.nonceAgg (2-of-2)` | `145.85 us` | **`50.00 us`** | `20,000 ops/s` | **2.92x** |
+| `musig2.nonceAgg (3-of-3)` | `194.96 us` | **`66.71 us`** | `14,991 ops/s` | **2.92x** |
+| `musig2.sessionInit` | `639.44 us` | **`122.74 us`** | `8,147 ops/s` | **5.21x** |
+| `musig2.partialSign` *(incl. fault self-verify)* | `3,728.20 us` | **`303.17 us`** | `3,299 ops/s` | **12.30x** |
+| `musig2.partialVerify` | `1,702.93 us` | **`238.84 us`** | `4,187 ops/s` | **7.13x** |
+| `musig2.partialSigAgg (2-of-2)` | `72.15 us` | **`24.79 us`** | `40,336 ops/s` | **2.91x** |
+| `musig2.deterministicSign (2-of-2)` | `6,733.76 us` | **`526.32 us`** | `1,900 ops/s` | **12.79x** |
+| `musig2 2-of-2 round-trip (cached ctx)` | `10,584.97 us` | **`980.51 us`** | `1,020 ops/s` | **10.80x** |
+| `musig2 2-of-2 round-trip (full)` | `11,195.91 us` | **`1,086.13 us`** | `921 ops/s` | **10.31x** |
+| `musig2 3-of-3 round-trip (full)` | `16,619.69 us` | **`1,581.24 us`** | `632 ops/s` | **10.51x** |
 
 ### Why Each Protocol Path Accelerated
 

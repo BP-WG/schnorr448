@@ -187,19 +187,6 @@ const ParsedSession = struct {
     }
 };
 
-/// Converts `cond` (`0` or `1`) to `0x00` or `0xFF` through a volatile barrier
-/// so bitwise selection cannot be lowered into a conditional branch.
-inline fn ctMaskU8(cond: u1) u8 {
-    const mask: u8 = 0 -% @as(u8, cond);
-    if (@inComptime()) return mask;
-    const ptr: *const volatile u8 = &mask;
-    return ptr.*;
-}
-
-fn pubkeyLessThan(_: void, lhs: decaf448.PublicKey, rhs: decaf448.PublicKey) bool {
-    return std.mem.order(u8, &lhs, &rhs) == .lt;
-}
-
 // ============================================================================
 // Compact `noinline` Element Leaf Helpers (Cortex-M4 Stack Discipline)
 // ============================================================================
@@ -252,13 +239,21 @@ noinline fn elemCtSelectGenInPlace(pt: *decaf448.Element) void {
     );
 }
 
-/// Validates every field of `ctx` and returns its parsed `tweak_acc` scalar:
+/// Validates every field of `ctx` and returns its parsed `tweak_acc` scalar,
+/// optionally writing the decoded `agg_pubkey` element into `out_q`:
 /// - `agg_pubkey`: canonical non-identity Decaf448 element
 /// - `tweak_acc`: canonical scalar in `[0, l - 1]`
 /// - `second_key`: either all-zero (identity encoding, when all keys equal) or
 ///   a canonical non-identity Decaf448 element
-noinline fn validateKeyAggContext(ctx: *const KeyAggContext) Error!decaf448.Scalar {
-    if (!elemValidatePoint(&ctx.agg_pubkey, false)) return error.InvalidContext;
+noinline fn validateKeyAggContext(
+    ctx: *const KeyAggContext,
+    out_q: ?*decaf448.Element,
+) Error!decaf448.Scalar {
+    if (out_q) |q_ptr| {
+        if (!elemDecodeInto(q_ptr, &ctx.agg_pubkey, false)) return error.InvalidContext;
+    } else {
+        if (!elemValidatePoint(&ctx.agg_pubkey, false)) return error.InvalidContext;
+    }
 
     const tacc = decaf448.Scalar.fromBytesCanonical(ctx.tweak_acc) catch return error.InvalidContext;
 
@@ -275,7 +270,7 @@ noinline fn validateKeyAggContext(ctx: *const KeyAggContext) Error!decaf448.Scal
 /// - `final_nonce` (`R`): canonical non-identity Decaf448 element
 /// - `challenge` (`e`): canonical scalar in `[0, l - 1]`
 noinline fn validateSessionInto(out: *ParsedSession, session: *const Session) Error!void {
-    var tacc = try validateKeyAggContext(&session.keyagg_ctx);
+    var tacc = try validateKeyAggContext(&session.keyagg_ctx, null);
     errdefer tacc.zeroize();
 
     const b = decaf448.Scalar.fromBytesCanonical(session.nonce_coeff) catch return error.InvalidContext;
@@ -291,7 +286,7 @@ noinline fn validateSessionInto(out: *ParsedSession, session: *const Session) Er
 /// without secret-dependent branches (selecting `Scalar.one` when
 /// `pk == ctx.second_key`, else `expandTaggedToScalar(musig_keyagg_coeff, L || pk)`).
 noinline fn keyAggCoeff(ctx: *const KeyAggContext, pk: *const decaf448.PublicKey) decaf448.Scalar {
-    const is_second = std.crypto.timing_safe.eql([56]u8, pk.*, ctx.second_key);
+    const is_second = hash.ctEql56(pk, &ctx.second_key);
 
     var hashed = hash.expandTaggedToScalar(
         hash.tags.musig_keyagg_coeff,
@@ -299,16 +294,13 @@ noinline fn keyAggCoeff(ctx: *const KeyAggContext, pk: *const decaf448.PublicKey
     );
     defer hashed.zeroize();
 
-    var h_bytes = hashed.toBytes();
-    defer std.crypto.secureZero(u8, &h_bytes);
+    var h_bytes: [56]u8 align(@alignOf(usize)) = hashed.toBytes();
+    defer hash.wipeAligned(56, &h_bytes);
 
     const one_bytes = decaf448.Scalar.one.toBytes();
-    const mask = ctMaskU8(@intFromBool(is_second));
-    var selected: [56]u8 = undefined;
-    defer std.crypto.secureZero(u8, &selected);
-    for (0..56) |i| {
-        selected[i] = (h_bytes[i] & ~mask) | (one_bytes[i] & mask);
-    }
+    var selected: [56]u8 align(@alignOf(usize)) = hash.ctSelect56(&h_bytes, &one_bytes, is_second);
+    defer hash.wipeAligned(56, &selected);
+
     return decaf448.Scalar.fromBytesCanonical(selected) catch unreachable;
 }
 
@@ -316,15 +308,39 @@ noinline fn keyAggCoeff(ctx: *const KeyAggContext, pk: *const decaf448.PublicKey
 // Key Setup & Aggregate Key Tweaking
 // ============================================================================
 
-/// Sorts `pubkeys` in-place in ascending lexicographical byte order (BIP-0327 `KeySort`).
+/// Sorts `pubkeys` in-place in ascending lexicographical byte order (BIP-0327 `KeySort`)
+/// in constant time using Batcher's non-recursive odd-even merge sort.
 ///
-/// Zero heap allocation (`std.mem.sortUnstable`). Returns
+/// Zero heap allocation, zero recursion; loop bounds and memory addresses
+/// depend strictly on `pubkeys.len`, never on public-key bytes. Returns
 /// `error.InvalidSignerCount` if `pubkeys.len == 0` or `pubkeys.len > maxInt(u32)`.
 pub fn sortPubkeys(pubkeys: []decaf448.PublicKey) Error!void {
     if (pubkeys.len == 0 or pubkeys.len > std.math.maxInt(u32)) {
         return error.InvalidSignerCount;
     }
-    std.mem.sortUnstable(decaf448.PublicKey, pubkeys, {}, pubkeyLessThan);
+    const n = pubkeys.len;
+    if (n < 2) return;
+
+    // Knuth TAOCP Vol. 3, §5.2.2 Algorithm M (Batcher's odd-even merge sort).
+    const top_bit: usize = @as(usize, 1) << @intCast(@bitSizeOf(usize) - 1 - @clz(n - 1));
+    var p: usize = top_bit;
+    while (p > 0) : (p >>= 1) {
+        var q: usize = top_bit;
+        var r: usize = 0;
+        var d: usize = p;
+        while (true) {
+            for (0..n - d) |i| {
+                if ((i & p) == r) {
+                    const swap = hash.ctLessThan56(&pubkeys[i + d], &pubkeys[i]);
+                    hash.ctCondSwap56(&pubkeys[i], &pubkeys[i + d], swap);
+                }
+            }
+            if (q == p) break;
+            d = q - p;
+            q >>= 1;
+            r = p;
+        }
+    }
 }
 
 /// Non-interactively aggregates `pubkeys` into a cached `KeyAggContext` using
@@ -455,31 +471,44 @@ pub fn sessionInit(
     return out;
 }
 
-/// Verifies `s * G == (k1 * G) + b * (k2 * G) + ea * (x * G)` using only two
-/// 256-byte `Element` stack slots (`acc` and `tmp`) via compact leaf helpers.
+/// Verifies `s * G == r1 + b * r2 + ea * p` in the Decaf448 group using two
+/// 256-byte `Element` stack slots (`acc` and `tmp`).
+noinline fn verifyEquationPoints(
+    s: *const decaf448.Scalar,
+    r1: *const decaf448.Element,
+    r2: *const decaf448.Element,
+    b: *const decaf448.Scalar,
+    ea: *const decaf448.Scalar,
+    p: *const decaf448.Element,
+) bool {
+    var acc = r2.*;
+    var tmp = p.*;
+
+    elemScalarMulInPlace(&acc, b);
+    elemAddInPlace(&acc, r1);
+
+    elemScalarMulInPlace(&tmp, ea);
+    elemAddInPlace(&acc, &tmp);
+
+    elemScalarMulBaseInto(&tmp, s);
+    return elemEql(&tmp, &acc);
+}
+
+/// Verifies `s * G == (k1 * G) + b * (k2 * G) + ea * p` for BIP-0327 footnote-13
+/// fault detection, reusing the already-derived signer public-key point `p = x * G`.
 noinline fn verifyPartialEquation(
     s: *const decaf448.Scalar,
     k1: *const decaf448.Scalar,
     k2: *const decaf448.Scalar,
     b: *const decaf448.Scalar,
     ea: *const decaf448.Scalar,
-    x: *const decaf448.Scalar,
+    p: *const decaf448.Element,
 ) bool {
-    var acc: decaf448.Element = undefined;
-    var tmp: decaf448.Element = undefined;
-
-    elemScalarMulBaseInto(&acc, k2);
-    elemScalarMulInPlace(&acc, b);
-
-    elemScalarMulBaseInto(&tmp, k1);
-    elemAddInPlace(&acc, &tmp);
-
-    elemScalarMulBaseInto(&tmp, x);
-    elemScalarMulInPlace(&tmp, ea);
-    elemAddInPlace(&acc, &tmp);
-
-    elemScalarMulBaseInto(&tmp, s);
-    return elemEql(&tmp, &acc);
+    var r1: decaf448.Element = undefined;
+    var r2: decaf448.Element = undefined;
+    elemScalarMulBaseInto(&r1, k1);
+    elemScalarMulBaseInto(&r2, k2);
+    return verifyEquationPoints(s, &r1, &r2, b, ea, p);
 }
 
 /// Produces a 56-byte `PartialSignature` for `session` under secret key `sk`
@@ -563,68 +592,20 @@ pub fn partialSigAgg(
     return out;
 }
 
-noinline fn detExpandNonceScalarInto(
-    out_k: *decaf448.Scalar,
-    masked_sk: *const [56]u8,
-    aggothernonce: *const AggNonce,
-    agg_pubkey: *const decaf448.PublicKey,
-    digest: *const schnorr.Digest,
-    idx: u8,
-) Error!void {
-    const idx_byte: [1]u8 = .{idx};
-    var k = hash.expandTaggedToScalar(hash.tags.musig_det_nonce, &.{
-        masked_sk,
-        aggothernonce,
-        agg_pubkey,
-        digest,
-        &idx_byte,
-    });
-    defer k.zeroize();
-    if (k.isZero()) return error.DerivationFailed;
-    out_k.* = k;
-}
-
-/// Derives one deterministic nonce component (`idx = 0` or `1`) and combines it
-/// with the corresponding `aggothernonce` half in a compact stack frame.
-noinline fn detNonceHalf(
-    masked_sk: *const [56]u8,
-    aggothernonce: *const AggNonce,
-    agg_pubkey: *const decaf448.PublicKey,
-    digest: *const schnorr.Digest,
-    idx: u8,
-    other_part: *const [56]u8,
-    out_k: *[56]u8,
-    out_pub_part: *[56]u8,
-    out_agg_part: *[56]u8,
-) Error!void {
-    var k: decaf448.Scalar = decaf448.Scalar.zero;
-    defer k.zeroize();
-    try detExpandNonceScalarInto(&k, masked_sk, aggothernonce, agg_pubkey, digest, idx);
-
-    var r_self: decaf448.Element = undefined;
-    var r_other: decaf448.Element = undefined;
-    _ = elemDecodeInto(&r_other, other_part, true);
-    elemScalarMulBaseInto(&r_self, &k);
-    elemEncodeInto(out_pub_part, &r_self);
-    elemAddInPlace(&r_self, &r_other);
-    elemEncodeInto(out_agg_part, &r_self);
-    out_k.* = k.toBytes();
-}
-
-/// Checks whether `pk` appears in `pubkeys` without early exit across the list.
+/// Checks whether `pk` appears in `pubkeys` in constant time without early exit.
 noinline fn pubkeyInList(
     pk: *const decaf448.PublicKey,
     pubkeys: []const decaf448.PublicKey,
 ) bool {
-    var found: u8 = 0;
+    var found: u32 = 0;
     for (pubkeys) |*entry| {
-        found |= @intFromBool(std.crypto.timing_safe.eql([56]u8, pk.*, entry.*));
+        found |= hash.ctEql56(pk, entry);
     }
-    return found != 0;
+    return hash.ctBarrierU32(found) != 0;
 }
 
-/// Aggregates `pubkeys` and sequentially applies `tweaks` into `out` in an
-/// isolated stack frame (BIP-0327 `DeterministicSign` internal context setup).
+/// Aggregates `pubkeys` and sequentially applies `tweaks` into `out` in a single
+/// pass without intermediate point re-encodings/re-decodings.
 noinline fn buildKeyAggContextInto(
     out: *KeyAggContext,
     pubkeys: []const decaf448.PublicKey,
@@ -636,75 +617,82 @@ noinline fn buildKeyAggContextInto(
     if (tweaks.len > std.math.maxInt(u32)) {
         return error.InvalidTweak;
     }
-    try raw.keyAggInto(out, pubkeys);
-    errdefer std.crypto.secureZero(u8, &out.tweak_acc);
-    for (tweaks) |*tw| {
-        try raw.applyTweakInto(out, out, tw);
+
+    // Identify the first public key distinct from `pubkeys[0]` in constant time.
+    // Remains all-zero (`[56]u8{0...}`, disjoint from all valid non-identity keys)
+    // when every key in `pubkeys` is identical.
+    var second_key: [56]u8 = @splat(0);
+    var have_second: u1 = 0;
+    for (pubkeys[1..]) |*pk| {
+        const is_distinct: u1 = hash.ctEql56(pk, &pubkeys[0]) ^ 1;
+        const take: u1 = is_distinct & (have_second ^ 1);
+        second_key = hash.ctSelect56(&second_key, pk, take);
+        have_second |= take;
     }
+
+    const keyagg_list_hash = hash.taggedSha256(
+        hash.tags.musig_keyagg_list,
+        &.{std.mem.sliceAsBytes(pubkeys)},
+    );
+
+    var q = decaf448.Element.identity;
+    var p: decaf448.Element = undefined;
+    for (pubkeys) |*pk| {
+        if (!elemDecodeInto(&p, pk, false)) return error.InvalidPublicKey;
+        if (hash.ctEql56(pk, &second_key) == 0) {
+            const a = hash.expandTaggedToScalar(
+                hash.tags.musig_keyagg_coeff,
+                &.{ &keyagg_list_hash, pk },
+            );
+            elemScalarMulInPlace(&p, &a);
+        }
+        elemAddInPlace(&q, &p);
+    }
+    if (q.isIdentity()) return error.DerivationFailed;
+
+    var tacc = decaf448.Scalar.zero;
+    defer tacc.zeroize();
+    for (tweaks) |*tw| {
+        var t = decaf448.Scalar.fromBytesCanonical(tw.*) catch return error.InvalidTweak;
+        defer t.zeroize();
+        elemScalarMulBaseInto(&p, &t);
+        elemAddInPlace(&q, &p);
+        if (q.isIdentity()) return error.DerivationFailed;
+        tacc = tacc.add(t);
+    }
+
+    elemEncodeInto(&out.agg_pubkey, &q);
+    out.tweak_acc = tacc.toBytes();
+    out.keyagg_list_hash = keyagg_list_hash;
+    out.second_key = second_key;
 }
 
-/// Validates `sk`, signer membership in `pubkeys`, and `aggothernonce`, masks
-/// `sk` with `aux_rand orelse [0; 32]`, and populates `secnonce`,
-/// `out_pubnonce`, and `out_aggnonce` in a sibling frame that pops before
-/// `sessionInit`/`partialSign`.
-noinline fn detPrepareNonces(
-    sk: *const decaf448.SecretKey,
-    aggothernonce: *const AggNonce,
-    pubkeys: []const decaf448.PublicKey,
+/// Computes `(b, final_nonce, e)` from already-decoded `(r1, r2)` and `aggnonce`
+/// (mutating `r1` and `r2` in place), substituting `G` in constant time when
+/// `R1 + b * R2 == I`.
+noinline fn computeSessionScalars(
+    r1: *decaf448.Element,
+    r2: *decaf448.Element,
+    aggnonce: *const AggNonce,
     agg_pubkey: *const decaf448.PublicKey,
     digest: *const schnorr.Digest,
-    aux_rand: ?*const schnorr.AuxRand,
-    out_secnonce: *SecNonce,
-    out_pubnonce: *PubNonce,
-    out_aggnonce: *AggNonce,
-) Error!void {
-    {
-        var x = decaf448.Scalar.fromBytesCanonical(sk.*) catch return error.InvalidSecretKey;
-        defer x.zeroize();
-        if (x.isZero()) return error.InvalidSecretKey;
-        elemScalarMulBaseEncode(&out_secnonce.pk, &x);
-    }
-
-    // BIP-0327 GetSessionKeyAggCoeff: verify signer public key appears in `pubkeys`.
-    if (!pubkeyInList(&out_secnonce.pk, pubkeys)) return error.InvalidSecretKey;
-
-    // Validate both halves of `aggothernonce` via `cpoint_ext` (identity allowed).
-    if (!elemValidatePoint(aggothernonce[0..56], true)) return error.InvalidNonce;
-    if (!elemValidatePoint(aggothernonce[56..112], true)) return error.InvalidNonce;
-
-    var effective_aux: schnorr.AuxRand = if (aux_rand) |ptr| ptr.* else @splat(0);
-    defer std.crypto.secureZero(u8, &effective_aux);
-
-    var mask = hash.expandTagged56(hash.tags.musig_aux, &.{&effective_aux});
-    defer std.crypto.secureZero(u8, &mask);
-
-    var masked_sk: [56]u8 = undefined;
-    defer std.crypto.secureZero(u8, &masked_sk);
-    for (0..56) |i| {
-        masked_sk[i] = sk[i] ^ mask[i];
-    }
-
-    try detNonceHalf(
-        &masked_sk,
-        aggothernonce,
-        agg_pubkey,
-        digest,
-        0x00,
-        aggothernonce[0..56],
-        &out_secnonce.k1,
-        out_pubnonce[0..56],
-        out_aggnonce[0..56],
+    out_b: *decaf448.Scalar,
+    out_final_nonce: *decaf448.PublicKey,
+    out_e: *decaf448.Scalar,
+) void {
+    const b = hash.expandTaggedToScalar(
+        hash.tags.musig_noncecoef,
+        &.{ aggnonce, agg_pubkey, digest },
     );
-    try detNonceHalf(
-        &masked_sk,
-        aggothernonce,
-        agg_pubkey,
-        digest,
-        0x01,
-        aggothernonce[56..112],
-        &out_secnonce.k2,
-        out_pubnonce[56..112],
-        out_aggnonce[56..112],
+    elemScalarMulInPlace(r2, &b);
+    elemAddInPlace(r1, r2);
+    elemCtSelectGenInPlace(r1);
+    elemEncodeInto(out_final_nonce, r1);
+
+    out_b.* = b;
+    out_e.* = hash.expandTaggedToScalar(
+        hash.tags.schnorr_challenge,
+        &.{ out_final_nonce, agg_pubkey, digest },
     );
 }
 
@@ -749,48 +737,7 @@ pub fn deterministicSign(
 /// eliminate redundant large-struct stack copies on embedded targets.
 pub const raw = struct {
     pub noinline fn keyAggInto(out: *KeyAggContext, pubkeys: []const decaf448.PublicKey) Error!void {
-        if (pubkeys.len == 0 or pubkeys.len > std.math.maxInt(u32)) {
-            return error.InvalidSignerCount;
-        }
-
-        // Identify the first public key distinct from `pubkeys[0]`.
-        // Remains all-zero (`[56]u8{0...}`, disjoint from all valid non-identity keys)
-        // when every key in `pubkeys` is identical.
-        var second_key: [56]u8 = @splat(0);
-        const first_key = pubkeys[0];
-        for (pubkeys[1..]) |pk| {
-            if (!std.mem.eql(u8, &pk, &first_key)) {
-                second_key = pk;
-                break;
-            }
-        }
-
-        const keyagg_list_hash = hash.taggedSha256(
-            hash.tags.musig_keyagg_list,
-            &.{std.mem.sliceAsBytes(pubkeys)},
-        );
-
-        var q = decaf448.Element.identity;
-        var p: decaf448.Element = undefined;
-        for (pubkeys) |*pk| {
-            if (!elemDecodeInto(&p, pk, false)) return error.InvalidPublicKey;
-
-            if (!std.mem.eql(u8, pk, &second_key)) {
-                const a = hash.expandTaggedToScalar(
-                    hash.tags.musig_keyagg_coeff,
-                    &.{ &keyagg_list_hash, pk },
-                );
-                elemScalarMulInPlace(&p, &a);
-            }
-            elemAddInPlace(&q, &p);
-        }
-
-        if (q.isIdentity()) return error.DerivationFailed;
-
-        elemEncodeInto(&out.agg_pubkey, &q);
-        out.tweak_acc = decaf448.Scalar.zero.toBytes();
-        out.keyagg_list_hash = keyagg_list_hash;
-        out.second_key = second_key;
+        return buildKeyAggContextInto(out, pubkeys, &.{});
     }
 
     pub noinline fn applyTweakInto(
@@ -798,15 +745,14 @@ pub const raw = struct {
         ctx: *const KeyAggContext,
         tweak: *const decaf448.Tweak,
     ) Error!void {
-        var tacc = try validateKeyAggContext(ctx);
+        var q: decaf448.Element = undefined;
+        var tacc = try validateKeyAggContext(ctx, &q);
         defer tacc.zeroize();
 
         var t = decaf448.Scalar.fromBytesCanonical(tweak.*) catch return error.InvalidTweak;
         defer t.zeroize();
 
-        var q: decaf448.Element = undefined;
         var tmp: decaf448.Element = undefined;
-        _ = elemDecodeInto(&q, &ctx.agg_pubkey, false);
         elemScalarMulBaseInto(&tmp, &t);
         elemAddInPlace(&q, &tmp);
         if (q.isIdentity()) return error.DerivationFailed;
@@ -845,14 +791,14 @@ pub const raw = struct {
         const extra: []const u8 = extra_in orelse &.{};
         if (extra.len > std.math.maxInt(u32)) return error.InvalidExtraInput;
 
-        var rand_buf: [56]u8 = @splat(0);
-        defer std.crypto.secureZero(u8, &rand_buf);
+        var rand_buf: [56]u8 align(@alignOf(usize)) = @splat(0);
+        defer hash.wipeAligned(56, &rand_buf);
         var rand_len_byte: [1]u8 = undefined;
         var rand_slice: []const u8 = undefined;
 
         if (sk) |sk_ptr| {
-            var mask = hash.expandTagged56(hash.tags.musig_aux, &.{session_rand});
-            defer std.crypto.secureZero(u8, &mask);
+            var mask: [56]u8 align(@alignOf(usize)) = hash.expandTagged56(hash.tags.musig_aux, &.{session_rand});
+            defer hash.wipeAligned(56, &mask);
             for (0..56) |i| {
                 rand_buf[i] = sk_ptr[i] ^ mask[i];
             }
@@ -873,38 +819,28 @@ pub const raw = struct {
         var extra_len_be: [4]u8 = undefined;
         std.mem.writeInt(u32, &extra_len_be, @intCast(extra.len), .big);
 
-        const idx0: [1]u8 = .{0x00};
-        const idx1: [1]u8 = .{0x01};
-
-        var k1 = hash.expandTaggedToScalar(hash.tags.musig_nonce, &.{
-            &rand_len_byte,
-            rand_slice,
-            pk,
-            &aggpk_flag,
-            aggpk_slice,
-            &digest_flag,
-            digest_slice,
-            &extra_len_be,
-            extra,
-            &idx0,
-        });
+        var k1 = decaf448.Scalar.zero;
         defer k1.zeroize();
-        if (k1.isZero()) return error.DerivationFailed;
-
-        var k2 = hash.expandTaggedToScalar(hash.tags.musig_nonce, &.{
-            &rand_len_byte,
-            rand_slice,
-            pk,
-            &aggpk_flag,
-            aggpk_slice,
-            &digest_flag,
-            digest_slice,
-            &extra_len_be,
-            extra,
-            &idx1,
-        });
+        var k2 = decaf448.Scalar.zero;
         defer k2.zeroize();
-        if (k2.isZero()) return error.DerivationFailed;
+
+        hash.expandTaggedPairToScalars(
+            hash.tags.musig_nonce,
+            &.{
+                &rand_len_byte,
+                rand_slice,
+                pk,
+                &aggpk_flag,
+                aggpk_slice,
+                &digest_flag,
+                digest_slice,
+                &extra_len_be,
+                extra,
+            },
+            &k1,
+            &k2,
+        );
+        if (k1.isZero() or k2.isZero()) return error.DerivationFailed;
 
         elemScalarMulBaseEncode(out_pubnonce[0..56], &k1);
         elemScalarMulBaseEncode(out_pubnonce[56..112], &k2);
@@ -924,8 +860,8 @@ pub const raw = struct {
         digest: ?*const schnorr.Digest,
         extra_in: ?[]const u8,
     ) Error!void {
-        var session_rand: SessionRand = @splat(0);
-        defer std.crypto.secureZero(u8, &session_rand);
+        var session_rand: SessionRand align(@alignOf(usize)) = @splat(0);
+        defer hash.wipeAligned(32, &session_rand);
         std.mem.writeInt(u64, session_rand[24..32], counter, .big);
 
         return nonceGenInto(
@@ -973,7 +909,7 @@ pub const raw = struct {
         digest: *const schnorr.Digest,
     ) Error!void {
         {
-            var tacc = try validateKeyAggContext(keyagg_ctx);
+            var tacc = try validateKeyAggContext(keyagg_ctx, null);
             tacc.zeroize();
         }
 
@@ -982,21 +918,18 @@ pub const raw = struct {
         if (!elemDecodeInto(&r1, aggnonce[0..56], true)) return error.InvalidNonce;
         if (!elemDecodeInto(&r2, aggnonce[56..112], true)) return error.InvalidNonce;
 
-        const b = hash.expandTaggedToScalar(
-            hash.tags.musig_noncecoef,
-            &.{ aggnonce, &keyagg_ctx.agg_pubkey, digest },
-        );
-
-        elemScalarMulInPlace(&r2, &b);
-        elemAddInPlace(&r1, &r2);
-        elemCtSelectGenInPlace(&r1);
-
+        var b: decaf448.Scalar = undefined;
         var final_nonce: decaf448.PublicKey = undefined;
-        elemEncodeInto(&final_nonce, &r1);
-
-        const e = hash.expandTaggedToScalar(
-            hash.tags.schnorr_challenge,
-            &.{ &final_nonce, &keyagg_ctx.agg_pubkey, digest },
+        var e: decaf448.Scalar = undefined;
+        computeSessionScalars(
+            &r1,
+            &r2,
+            aggnonce,
+            &keyagg_ctx.agg_pubkey,
+            digest,
+            &b,
+            &final_nonce,
+            &e,
         );
 
         out.keyagg_ctx = keyagg_ctx.*;
@@ -1013,8 +946,8 @@ pub const raw = struct {
     ) Error!void {
         // Copy to a defer-wiped local and immediately wipe the caller's SecNonce
         // so accidental reuse fails deterministically even after an error return.
-        var sn = secnonce.*;
-        defer sn.zeroize();
+        var sn: SecNonce align(@alignOf(usize)) = secnonce.*;
+        defer hash.wipeAligned(@sizeOf(SecNonce), @ptrCast(&sn));
         secnonce.zeroize();
 
         var parsed: ParsedSession = undefined;
@@ -1033,9 +966,11 @@ pub const raw = struct {
         defer x.zeroize();
         if (x.isZero()) return error.InvalidSecretKey;
 
+        var p: decaf448.Element = undefined;
         var pk: decaf448.PublicKey = undefined;
-        elemScalarMulBaseEncode(&pk, &x);
-        if (!std.crypto.timing_safe.eql([56]u8, pk, sn.pk)) {
+        elemScalarMulBaseInto(&p, &x);
+        elemEncodeInto(&pk, &p);
+        if (hash.ctEql56(&pk, &sn.pk) == 0) {
             return error.InvalidNonce;
         }
 
@@ -1043,7 +978,9 @@ pub const raw = struct {
         defer s.zeroize();
         s = s.add(k1);
 
-        var ea = parsed.e.mul(keyAggCoeff(&session.keyagg_ctx, &sn.pk));
+        var coeff = keyAggCoeff(&session.keyagg_ctx, &sn.pk);
+        defer coeff.zeroize();
+        var ea = parsed.e.mul(coeff);
         defer ea.zeroize();
         {
             var eax = ea.mul(x);
@@ -1051,8 +988,9 @@ pub const raw = struct {
             s = s.add(eax);
         }
 
-        // BIP-0327 fault-detection self-verification against independent (k1*G, k2*G, x*G).
-        if (!verifyPartialEquation(&s, &k1, &k2, &parsed.b, &ea, &x)) {
+        // BIP-0327 footnote-13 fault-detection self-verification:
+        // verifies `s * G == (k1 * G) + b * (k2 * G) + (e * a) * P`.
+        if (!verifyPartialEquation(&s, &k1, &k2, &parsed.b, &ea, &p)) {
             return error.VerificationFailed;
         }
 
@@ -1108,34 +1046,103 @@ pub const raw = struct {
         digest: *const schnorr.Digest,
         aux_rand: ?*const schnorr.AuxRand,
     ) Error!void {
-        var keyagg_ctx: KeyAggContext = undefined;
+        var keyagg_ctx: KeyAggContext align(@alignOf(usize)) = undefined;
         try buildKeyAggContextInto(&keyagg_ctx, pubkeys, tweaks);
-        defer std.crypto.secureZero(u8, &keyagg_ctx.tweak_acc);
+        defer hash.wipeAligned(56, @alignCast(&keyagg_ctx.tweak_acc));
 
-        var secnonce: SecNonce = .{
-            .k1 = @splat(0),
-            .k2 = @splat(0),
-            .pk = @splat(0),
-        };
-        defer secnonce.zeroize();
+        var x = decaf448.Scalar.fromBytesCanonical(sk.*) catch return error.InvalidSecretKey;
+        defer x.zeroize();
+        if (x.isZero()) return error.InvalidSecretKey;
 
+        var p: decaf448.Element = undefined;
+        var pk: decaf448.PublicKey = undefined;
+        elemScalarMulBaseInto(&p, &x);
+        elemEncodeInto(&pk, &p);
+
+        // BIP-0327 GetSessionKeyAggCoeff: verify signer public key appears in `pubkeys`.
+        if (!pubkeyInList(&pk, pubkeys)) return error.InvalidSecretKey;
+
+        // Decode both halves of `aggothernonce` once via `cpoint_ext` (identity allowed).
+        var r_agg1: decaf448.Element = undefined;
+        var r_agg2: decaf448.Element = undefined;
+        if (!elemDecodeInto(&r_agg1, aggothernonce[0..56], true)) return error.InvalidNonce;
+        if (!elemDecodeInto(&r_agg2, aggothernonce[56..112], true)) return error.InvalidNonce;
+
+        var effective_aux: schnorr.AuxRand align(@alignOf(usize)) = if (aux_rand) |ptr| ptr.* else @splat(0);
+        defer hash.wipeAligned(32, &effective_aux);
+
+        var mask: [56]u8 align(@alignOf(usize)) = hash.expandTagged56(hash.tags.musig_aux, &.{&effective_aux});
+        defer hash.wipeAligned(56, &mask);
+
+        var masked_sk: [56]u8 align(@alignOf(usize)) = undefined;
+        defer hash.wipeAligned(56, &masked_sk);
+        for (0..56) |i| {
+            masked_sk[i] = sk[i] ^ mask[i];
+        }
+
+        var k1 = decaf448.Scalar.zero;
+        defer k1.zeroize();
+        var k2 = decaf448.Scalar.zero;
+        defer k2.zeroize();
+        hash.expandTaggedPairToScalars(
+            hash.tags.musig_det_nonce,
+            &.{ &masked_sk, aggothernonce, &keyagg_ctx.agg_pubkey, digest },
+            &k1,
+            &k2,
+        );
+        if (k1.isZero() or k2.isZero()) return error.DerivationFailed;
+
+        var r1: decaf448.Element = undefined;
+        var r2: decaf448.Element = undefined;
+        var staged_pubnonce: PubNonce = undefined;
         var aggnonce: AggNonce = undefined;
-        try detPrepareNonces(
-            sk,
-            aggothernonce,
-            pubkeys,
+
+        elemScalarMulBaseInto(&r1, &k1);
+        elemEncodeInto(staged_pubnonce[0..56], &r1);
+        elemAddInPlace(&r_agg1, &r1);
+        elemEncodeInto(aggnonce[0..56], &r_agg1);
+
+        elemScalarMulBaseInto(&r2, &k2);
+        elemEncodeInto(staged_pubnonce[56..112], &r2);
+        elemAddInPlace(&r_agg2, &r2);
+        elemEncodeInto(aggnonce[56..112], &r_agg2);
+
+        var b: decaf448.Scalar = undefined;
+        var final_nonce: decaf448.PublicKey = undefined;
+        var e: decaf448.Scalar = undefined;
+        computeSessionScalars(
+            &r_agg1,
+            &r_agg2,
+            &aggnonce,
             &keyagg_ctx.agg_pubkey,
             digest,
-            aux_rand,
-            &secnonce,
-            out_pubnonce,
-            &aggnonce,
+            &b,
+            &final_nonce,
+            &e,
         );
 
-        var session: Session = undefined;
-        defer std.crypto.secureZero(u8, &session.keyagg_ctx.tweak_acc);
-        try sessionInitInto(&session, &keyagg_ctx, &aggnonce, digest);
-        try partialSignConsume(out_psig, &secnonce, sk, &session);
+        var s = b.mul(k2);
+        defer s.zeroize();
+        s = s.add(k1);
+
+        var coeff = keyAggCoeff(&keyagg_ctx, &pk);
+        defer coeff.zeroize();
+        var ea = e.mul(coeff);
+        defer ea.zeroize();
+        {
+            var eax = ea.mul(x);
+            defer eax.zeroize();
+            s = s.add(eax);
+        }
+
+        // BIP-0327 footnote-13 fault-detection self-verification:
+        // verifies `s * G == R_{s1} + b * R_{s2} + (e * a) * P`.
+        if (!verifyEquationPoints(&s, &r1, &r2, &b, &ea, &p)) {
+            return error.VerificationFailed;
+        }
+
+        out_pubnonce.* = staged_pubnonce;
+        out_psig.* = s.toBytes();
     }
 };
 
@@ -2198,4 +2205,37 @@ test "constant-time taint check across nonceGen, counterNonceGen, partialSign, a
     const sig = try partialSigAgg(&.{ psig1, psig2, det3.partial_sig }, session);
     try testing.expectEqual(ref_sig, sig);
     try schnorr.verify(ctx.agg_pubkey, digest, sig);
+}
+
+test "oblivious sortPubkeys matches lexicographical order across sizes 1..33 and duplicates" {
+    const refLessThan = struct {
+        fn lt(_: void, lhs: decaf448.PublicKey, rhs: decaf448.PublicKey) bool {
+            return std.mem.order(u8, &lhs, &rhs) == .lt;
+        }
+    }.lt;
+
+    var buf_actual: [33]decaf448.PublicKey = undefined;
+    var buf_expect: [33]decaf448.PublicKey = undefined;
+
+    for (1..34) |n| {
+        // 1. Pseudo-random keys with intentional collisions and shared prefixes.
+        for (0..n) |i| {
+            buf_actual[i] = fillPattern(56, @truncate(i * 37 + 11), @truncate(n * 19 + i * 7));
+            if (i >= 2 and i % 3 == 0) {
+                buf_actual[i] = buf_actual[i / 2]; // exact duplicate
+            } else if (i >= 1 and i % 4 == 1) {
+                buf_actual[i] = buf_actual[i - 1];
+                buf_actual[i][55] ^= 0x01; // differ only in LSB
+            }
+        }
+        @memcpy(buf_expect[0..n], buf_actual[0..n]);
+        try sortPubkeys(buf_actual[0..n]);
+        std.mem.sort(decaf448.PublicKey, buf_expect[0..n], {}, refLessThan);
+        for (0..n) |i| try testing.expectEqual(buf_expect[i], buf_actual[i]);
+
+        // 2. Strictly reverse-sorted input.
+        for (0..n) |i| buf_actual[i] = buf_expect[n - 1 - i];
+        try sortPubkeys(buf_actual[0..n]);
+        for (0..n) |i| try testing.expectEqual(buf_expect[i], buf_actual[i]);
+    }
 }

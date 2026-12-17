@@ -74,14 +74,14 @@ pub fn sign(sk: decaf448.SecretKey, digest: Digest, aux_rand: ?AuxRand) Error!Si
 
     const pk: decaf448.PublicKey = decaf448.Element.scalarMulBase(x).encode();
 
-    var effective_aux: AuxRand = aux_rand orelse @splat(0);
-    defer std.crypto.secureZero(u8, &effective_aux);
+    var effective_aux: AuxRand align(@alignOf(usize)) = aux_rand orelse @splat(0);
+    defer hash.wipeAligned(32, &effective_aux);
 
-    var mask: [56]u8 = hash.expandTagged56(hash.tags.schnorr_aux, &.{&effective_aux});
-    defer std.crypto.secureZero(u8, &mask);
+    var mask: [56]u8 align(@alignOf(usize)) = hash.expandTagged56(hash.tags.schnorr_aux, &.{&effective_aux});
+    defer hash.wipeAligned(56, &mask);
 
-    var masked_x: [56]u8 = undefined;
-    defer std.crypto.secureZero(u8, &masked_x);
+    var masked_x: [56]u8 align(@alignOf(usize)) = undefined;
+    defer hash.wipeAligned(56, &masked_x);
     for (0..56) |i| {
         masked_x[i] = sk[i] ^ mask[i];
     }

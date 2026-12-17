@@ -9,11 +9,100 @@
 //!   64-byte BIP-340 prefix `SHA256(tag) || SHA256(tag)` at `comptime`.
 //! - Scalar expansions take 112 bytes from four counter blocks. For uniform
 //!   input to the reduction alone, the statistical distance is below 2^-452.
+//! - Constant-time 56-byte comparison, selection, and swap helpers route both
+//!   boolean conditions and masks through volatile 32-bit barriers so LLVM
+//!   cannot lower them into secret-dependent branches or memory accesses.
 //! - Every secret stack temporary is wiped via `defer std.crypto.secureZero`.
 
 const std = @import("std");
 const decaf448 = @import("decaf448");
 const Sha256 = std.crypto.hash.sha2.Sha256;
+
+comptime {
+    if (@alignOf(Sha256) < @alignOf(usize) or @sizeOf(Sha256) % @sizeOf(usize) != 0) {
+        @compileError("Sha256 layout incompatible with word-sized secureZero");
+    }
+}
+
+/// Passes a 32-bit value through a `*const volatile u32` load barrier so LLVM
+/// cannot track boolean/value ranges or lower bitwise selection into branches.
+pub inline fn ctBarrierU32(val: u32) u32 {
+    if (@inComptime()) return val;
+    var v: u32 = val;
+    const p: *const volatile u32 = &v;
+    return p.*;
+}
+
+/// Converts `cond` (`0` or `1`) into an opaque `0x00` or `0xFF` byte mask.
+/// Routing both `cond` and the negated mask through `ctBarrierU32` prevents
+/// LLVM from recognizing `{0x00, 0xFF}` as a select over branch/address paths.
+pub inline fn ctMaskU8(cond: u1) u8 {
+    if (@inComptime()) return 0 -% @as(u8, cond);
+    const c: u32 = ctBarrierU32(cond);
+    return @truncate(ctBarrierU32(0 -% c));
+}
+
+/// Constant-time 56-byte equality returning `1` iff `a.* == b.*`, `0` otherwise.
+pub inline fn ctEql56(a: *const [56]u8, b: *const [56]u8) u1 {
+    var diff: u32 = 0;
+    inline for (0..14) |i| {
+        const wa = std.mem.readInt(u32, a[i * 4 ..][0..4], .little);
+        const wb = std.mem.readInt(u32, b[i * 4 ..][0..4], .little);
+        diff |= wa ^ wb;
+    }
+    const non_zero: u32 = (diff | (0 -% diff)) >> 31;
+    return @truncate(ctBarrierU32(non_zero ^ 1));
+}
+
+/// Constant-time unsigned lexicographical (`big-endian` byte order) `<` check
+/// over 56-byte arrays: returns `1` iff `a.* < b.*`, `0` otherwise.
+pub inline fn ctLessThan56(a: *const [56]u8, b: *const [56]u8) u1 {
+    var borrow: u64 = 0;
+    comptime var i: usize = 14;
+    inline while (i > 0) {
+        i -= 1;
+        const wa: u64 = std.mem.readInt(u32, a[i * 4 ..][0..4], .big);
+        const wb: u64 = std.mem.readInt(u32, b[i * 4 ..][0..4], .big);
+        const diff: u64 = wa -% wb -% borrow;
+        borrow = (diff >> 63) & 1;
+    }
+    return @truncate(ctBarrierU32(@truncate(borrow)));
+}
+
+/// Constant-time 56-byte selection: returns `b.*` when `cond == 1`, `a.*` when `0`.
+pub inline fn ctSelect56(a: *const [56]u8, b: *const [56]u8, cond: u1) [56]u8 {
+    const mask = ctMaskU8(cond);
+    var out: [56]u8 = undefined;
+    for (0..56) |i| {
+        out[i] = a[i] ^ ((a[i] ^ b[i]) & mask);
+    }
+    return out;
+}
+
+/// Constant-time in-place conditional swap of two 56-byte buffers when `swap == 1`.
+pub inline fn ctCondSwap56(a: *[56]u8, b: *[56]u8, swap: u1) void {
+    const mask = ctMaskU8(swap);
+    for (0..56) |i| {
+        const diff = (a[i] ^ b[i]) & mask;
+        a[i] ^= diff;
+        b[i] ^= diff;
+    }
+}
+
+/// Securely wipes a `Sha256` state using native word-width volatile stores.
+pub inline fn wipeSha256(h: *Sha256) void {
+    if (@inComptime()) return;
+    std.crypto.secureZero(usize, std.mem.bytesAsSlice(usize, std.mem.asBytes(h)));
+}
+
+/// Securely wipes a word-aligned byte buffer using native word-width volatile stores.
+pub inline fn wipeAligned(comptime len: usize, buf: *align(@alignOf(usize)) [len]u8) void {
+    comptime {
+        if (len % @sizeOf(usize) != 0) @compileError("wipeAligned length must be a multiple of usize");
+    }
+    if (@inComptime()) return;
+    std.crypto.secureZero(usize, std.mem.bytesAsSlice(usize, buf));
+}
 
 /// Centralized table of all Schnorr, BIP-32, and MuSig2 domain-separation tags.
 pub const tags = struct {
@@ -58,7 +147,7 @@ fn taggedInit(comptime tag: []const u8) Sha256 {
 /// wiping the internal `Sha256` state before returning.
 pub fn taggedSha256(comptime tag: []const u8, chunks: []const []const u8) [32]u8 {
     var h = taggedInit(tag);
-    defer std.crypto.secureZero(u8, std.mem.asBytes(&h));
+    defer wipeSha256(&h);
     for (chunks) |chunk| h.update(chunk);
     var out: [32]u8 = undefined;
     h.final(&out);
@@ -69,13 +158,14 @@ pub fn taggedSha256(comptime tag: []const u8, chunks: []const []const u8) [32]u8
 /// `taggedSha256(tag, chunks || counter)` into `out`, wiping all hash states.
 fn expandTaggedBlocks(comptime tag: []const u8, chunks: []const []const u8, comptime blocks: usize, out: *[blocks * 32]u8) void {
     var base = taggedInit(tag);
-    defer std.crypto.secureZero(u8, std.mem.asBytes(&base));
+    defer wipeSha256(&base);
     for (chunks) |chunk| base.update(chunk);
-    for (0..blocks) |i| {
-        var h = base;
-        defer std.crypto.secureZero(u8, std.mem.asBytes(&h));
-        const counter: u8 = @intCast(i);
-        h.update(&.{counter});
+
+    var h: Sha256 = undefined;
+    defer wipeSha256(&h);
+    inline for (0..blocks) |i| {
+        h = base;
+        h.update(&.{@as(u8, i)});
         h.final(out[i * 32 ..][0..32]);
     }
 }
@@ -83,74 +173,161 @@ fn expandTaggedBlocks(comptime tag: []const u8, chunks: []const []const u8, comp
 /// Expands `chunks` under `tag` via `counter = 0..3` (112 B) to a
 /// canonical `decaf448.Scalar`, wiping all hash states and scratch buffers.
 pub fn expandTaggedToScalar(comptime tag: []const u8, chunks: []const []const u8) decaf448.Scalar {
-    var buf: [128]u8 = undefined;
-    defer std.crypto.secureZero(u8, &buf);
+    var buf: [128]u8 align(@alignOf(usize)) = undefined;
+    defer wipeAligned(128, &buf);
     expandTaggedBlocks(tag, chunks, 4, &buf);
     return decaf448.Scalar.fromBytesWide(buf[0..112].*);
+}
+
+/// Expands a shared `chunks` prefix under `tag` with 1-byte indices `0x00` and
+/// `0x01` (each followed by counter bytes `0..3`) into two canonical scalars,
+/// absorbing `chunks` once instead of twice.
+pub fn expandTaggedPairToScalars(
+    comptime tag: []const u8,
+    chunks: []const []const u8,
+    out0: *decaf448.Scalar,
+    out1: *decaf448.Scalar,
+) void {
+    var prefix = taggedInit(tag);
+    defer wipeSha256(&prefix);
+    for (chunks) |chunk| prefix.update(chunk);
+
+    var base: Sha256 = undefined;
+    defer wipeSha256(&base);
+    var h: Sha256 = undefined;
+    defer wipeSha256(&h);
+    var buf: [128]u8 align(@alignOf(usize)) = undefined;
+    defer wipeAligned(128, &buf);
+
+    inline for (.{ .{ @as(u8, 0), out0 }, .{ @as(u8, 1), out1 } }) |pair| {
+        base = prefix;
+        base.update(&.{pair[0]});
+        inline for (0..4) |i| {
+            h = base;
+            h.update(&.{@as(u8, i)});
+            h.final(buf[i * 32 ..][0..32]);
+        }
+        pair[1].* = decaf448.Scalar.fromBytesWide(buf[0..112].*);
+    }
 }
 
 /// Expands `chunks` under `tag` via `counter = 0..1` into 56 bytes
 /// (used for hedged nonce masking), wiping all hash states and scratch buffers.
 pub fn expandTagged56(comptime tag: []const u8, chunks: []const []const u8) [56]u8 {
-    var buf: [64]u8 = undefined;
-    defer std.crypto.secureZero(u8, &buf);
+    var buf: [64]u8 align(@alignOf(usize)) = undefined;
+    defer wipeAligned(64, &buf);
     expandTaggedBlocks(tag, chunks, 2, &buf);
     return buf[0..56].*;
 }
 
+/// Precomputed RFC 2104 `HMAC-SHA256` key midstate holding the compressed
+/// inner (`K ^ 0x36`) and outer (`K ^ 0x5c`) `Sha256` states so multi-block
+/// derivations (`expandToScalar` + BIP-32 chain code) compress the 64-byte key
+/// pads once instead of repeatedly, while wiping all secret temporaries.
+pub const HmacState = struct {
+    inner: Sha256,
+    outer: Sha256,
+
+    /// Initializes inner and outer SHA-256 midstates from `key`.
+    /// Branches only on public `key.len > 64`, never on secret key bytes.
+    pub fn init(key: []const u8) HmacState {
+        var key_block: [Sha256.block_length]u8 align(@alignOf(usize)) = @splat(0);
+        defer wipeAligned(Sha256.block_length, &key_block);
+        if (key.len > Sha256.block_length) {
+            var key_hash = Sha256.init(.{});
+            defer wipeSha256(&key_hash);
+            key_hash.update(key);
+            key_hash.final(key_block[0..Sha256.digest_length]);
+        } else {
+            @memcpy(key_block[0..key.len], key);
+        }
+
+        var pad: [Sha256.block_length]u8 align(@alignOf(usize)) = undefined;
+        defer wipeAligned(Sha256.block_length, &pad);
+
+        for (0..Sha256.block_length) |i| pad[i] = key_block[i] ^ 0x36;
+        var inner = Sha256.init(.{});
+        inner.update(&pad);
+
+        for (0..Sha256.block_length) |i| pad[i] = key_block[i] ^ 0x5c;
+        var outer = Sha256.init(.{});
+        outer.update(&pad);
+
+        return .{ .inner = inner, .outer = outer };
+    }
+
+    /// Evaluates `HMAC-SHA256(key, chunks...)` from the precomputed midstates.
+    pub fn mac(self: *const HmacState, chunks: []const []const u8) [32]u8 {
+        var inner_hash = self.inner;
+        defer wipeSha256(&inner_hash);
+        for (chunks) |chunk| inner_hash.update(chunk);
+
+        var inner_digest: [Sha256.digest_length]u8 align(@alignOf(usize)) = undefined;
+        defer wipeAligned(Sha256.digest_length, &inner_digest);
+        inner_hash.final(&inner_digest);
+
+        var outer_hash = self.outer;
+        defer wipeSha256(&outer_hash);
+        outer_hash.update(&inner_digest);
+
+        var out: [Sha256.digest_length]u8 = undefined;
+        outer_hash.final(&out);
+        return out;
+    }
+
+    /// Expands `HMAC-SHA256(key, domain || counter)` for `counter = 1..4`
+    /// (112 B) to a canonical `decaf448.Scalar`, reusing both pad midstates
+    /// and the `domain` prefix across all four blocks.
+    pub fn expandToScalar(self: *const HmacState, comptime domain: []const u8) decaf448.Scalar {
+        var domain_base = self.inner;
+        defer wipeSha256(&domain_base);
+        domain_base.update(domain);
+
+        var inner_hash: Sha256 = undefined;
+        defer wipeSha256(&inner_hash);
+        var outer_hash: Sha256 = undefined;
+        defer wipeSha256(&outer_hash);
+        var inner_digest: [Sha256.digest_length]u8 align(@alignOf(usize)) = undefined;
+        defer wipeAligned(Sha256.digest_length, &inner_digest);
+        var buf: [128]u8 align(@alignOf(usize)) = undefined;
+        defer wipeAligned(128, &buf);
+
+        inline for (0..4) |i| {
+            inner_hash = domain_base;
+            inner_hash.update(&.{@as(u8, i + 1)});
+            inner_hash.final(&inner_digest);
+
+            outer_hash = self.outer;
+            outer_hash.update(&inner_digest);
+            outer_hash.final(buf[i * 32 ..][0..32]);
+        }
+        return decaf448.Scalar.fromBytesWide(buf[0..112].*);
+    }
+
+    /// Securely wipes both precomputed SHA-256 midstates.
+    pub fn zeroize(self: *HmacState) void {
+        wipeSha256(&self.inner);
+        wipeSha256(&self.outer);
+    }
+};
+
 /// Computes RFC 2104 `HMAC-SHA256(key, chunks...)` directly over `Sha256` so
-/// every secret temporary (`key_block`, `key_hash`, `i_key_pad`, `o_key_pad`,
+/// every secret temporary (`key_block`, `key_hash`, `pad`, `inner`, `outer`,
 /// `inner_hash`, `inner_digest`, `outer_hash`) is wiped via `secureZero`.
 /// Branches only on public `key.len > 64`, never on secret key bytes.
 pub fn hmacSha256(key: []const u8, chunks: []const []const u8) [32]u8 {
-    var key_block: [Sha256.block_length]u8 = @splat(0);
-    defer std.crypto.secureZero(u8, &key_block);
-    if (key.len > Sha256.block_length) {
-        var key_hash = Sha256.init(.{});
-        defer std.crypto.secureZero(u8, std.mem.asBytes(&key_hash));
-        key_hash.update(key);
-        key_hash.final(key_block[0..Sha256.digest_length]);
-    } else {
-        @memcpy(key_block[0..key.len], key);
-    }
-
-    var i_key_pad: [Sha256.block_length]u8 = undefined;
-    defer std.crypto.secureZero(u8, &i_key_pad);
-    var o_key_pad: [Sha256.block_length]u8 = undefined;
-    defer std.crypto.secureZero(u8, &o_key_pad);
-    for (0..Sha256.block_length) |i| {
-        i_key_pad[i] = key_block[i] ^ 0x36;
-        o_key_pad[i] = key_block[i] ^ 0x5c;
-    }
-
-    var inner_hash = Sha256.init(.{});
-    defer std.crypto.secureZero(u8, std.mem.asBytes(&inner_hash));
-    inner_hash.update(&i_key_pad);
-    for (chunks) |chunk| inner_hash.update(chunk);
-    var inner_digest: [Sha256.digest_length]u8 = undefined;
-    defer std.crypto.secureZero(u8, &inner_digest);
-    inner_hash.final(&inner_digest);
-
-    var outer_hash = Sha256.init(.{});
-    defer std.crypto.secureZero(u8, std.mem.asBytes(&outer_hash));
-    outer_hash.update(&o_key_pad);
-    outer_hash.update(&inner_digest);
-    var out: [Sha256.digest_length]u8 = undefined;
-    outer_hash.final(&out);
-    return out;
+    var state = HmacState.init(key);
+    defer state.zeroize();
+    return state.mac(chunks);
 }
 
 /// Expands `prk` under `domain` via `HMAC-SHA256(prk, domain || counter)` for
 /// `counter = 1..4` (112 B) to a canonical `decaf448.Scalar`, wiping
 /// all intermediate buffers and HMAC states.
 pub fn expandHmacToScalar(prk: [32]u8, comptime domain: []const u8) decaf448.Scalar {
-    var buf: [128]u8 = undefined;
-    defer std.crypto.secureZero(u8, &buf);
-    for (0..4) |i| {
-        const counter: u8 = @intCast(i + 1);
-        buf[i * 32 ..][0..32].* = hmacSha256(&prk, &.{ domain, &.{counter} });
-    }
-    return decaf448.Scalar.fromBytesWide(buf[0..112].*);
+    var state = HmacState.init(&prk);
+    defer state.zeroize();
+    return state.expandToScalar(domain);
 }
 
 // ============================================================================
@@ -469,4 +646,75 @@ test "determinism and canonical scalar output" {
         const decoded_hmac = try decaf448.Scalar.fromBytesCanonical(s_hmac.toBytes());
         try testing.expect(decoded_hmac.ctEql(s_hmac));
     }
+}
+
+test "expandTaggedPairToScalars matches separate expandTaggedToScalar calls" {
+    const long_chunk = "shared-prefix-across-multiple-sha256-blocks-0123456789abcdef0123456789abcdef";
+    const cases: []const []const []const u8 = &.{
+        &.{},
+        &.{"short"},
+        &.{ "a", "", long_chunk, "tail" },
+    };
+    for (cases) |chunks| {
+        var s0: decaf448.Scalar = undefined;
+        var s1: decaf448.Scalar = undefined;
+        expandTaggedPairToScalars(tags.musig_nonce, chunks, &s0, &s1);
+
+        var c0: [8][]const u8 = undefined;
+        var c1: [8][]const u8 = undefined;
+        for (chunks, 0..) |ch, idx| {
+            c0[idx] = ch;
+            c1[idx] = ch;
+        }
+        c0[chunks.len] = &.{0x00};
+        c1[chunks.len] = &.{0x01};
+
+        const want0 = expandTaggedToScalar(tags.musig_nonce, c0[0 .. chunks.len + 1]);
+        const want1 = expandTaggedToScalar(tags.musig_nonce, c1[0 .. chunks.len + 1]);
+        try testing.expect(s0.ctEql(want0));
+        try testing.expect(s1.ctEql(want1));
+        try testing.expect(!s0.ctEql(s1));
+    }
+}
+
+test "constant-time 56-byte equality, lexicographical order, select, and swap" {
+    var a: [56]u8 = @splat(0x55);
+    var b: [56]u8 = @splat(0x55);
+    try testing.expectEqual(@as(u1, 1), ctEql56(&a, &b));
+    try testing.expectEqual(@as(u1, 0), ctLessThan56(&a, &b));
+    try testing.expectEqual(@as(u1, 0), ctLessThan56(&b, &a));
+
+    // Check every byte position and single-bit boundary (including 0x00 vs 0xFF).
+    for (0..56) |pos| {
+        a = @splat(0x80);
+        b = @splat(0x80);
+        a[pos] = 0x7f;
+        b[pos] = 0x80;
+        // Trailing bytes flip in the opposite direction to test MSB dominance.
+        if (pos + 1 < 56) {
+            a[55] = 0xff;
+            b[55] = 0x00;
+        }
+        try testing.expectEqual(@as(u1, 0), ctEql56(&a, &b));
+        try testing.expectEqual(@as(u1, 1), ctLessThan56(&a, &b));
+        try testing.expectEqual(@as(u1, 0), ctLessThan56(&b, &a));
+
+        try testing.expectEqualSlices(u8, &a, &ctSelect56(&a, &b, 0));
+        try testing.expectEqualSlices(u8, &b, &ctSelect56(&a, &b, 1));
+
+        var x = a;
+        var y = b;
+        ctCondSwap56(&x, &y, 0);
+        try testing.expectEqualSlices(u8, &a, &x);
+        try testing.expectEqualSlices(u8, &b, &y);
+        ctCondSwap56(&x, &y, 1);
+        try testing.expectEqualSlices(u8, &b, &x);
+        try testing.expectEqualSlices(u8, &a, &y);
+    }
+
+    var state = HmacState.init("secret-hmac-key");
+    const mac = state.mac(&.{"msg"});
+    try testing.expectEqualSlices(u8, &hmacSha256("secret-hmac-key", &.{"msg"}), &mac);
+    state.zeroize();
+    try testing.expect(std.mem.allEqual(u8, std.mem.asBytes(&state), 0));
 }

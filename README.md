@@ -9,7 +9,7 @@ This library uses its own Decaf448 signature, key derivation and multisignature 
 
 Designed for security-critical systems, hardware wallets, and bare-metal embedded targets:
 
-- **Small & auditable**: 1,671 non-comment lines of production Zig across 6 focused files (plus 186 non-comment lines in `include/schnorr448.h`) — readable end-to-end by a single human reviewer, with all field, scalar, curve, group encoding, key validation, and homomorphic tweak math delegated to `decaf448.zig`.
+- **Small & auditable**: 1,804 non-comment lines of production Zig across 6 focused files (plus 186 non-comment lines in `include/schnorr448.h`) — readable end-to-end by a single human reviewer, with all field, scalar, curve, group encoding, key validation, and homomorphic tweak math delegated to `decaf448.zig`.
 - **Zero `libc`, zero allocator**: Pure freestanding Zig (`Zig 0.17.1`), fixed-size stack structs, no OS syscalls, no heap allocation, no OS RNG, and a single pinned git-submodule dependency (`deps/decaf448.zig`).
 - **Wide scalar expansion** takes the first 112 bytes of four domain-separated SHA-256 or HMAC-SHA256 blocks and reduces the little-endian integer modulo $\ell$. This profile uses a wider input than the 64-byte example in RFC 9496 §5.4.
 - **MuSig2 aggregation** produces the same 112-byte `(R || s)` format as single-signer signatures. Verify the result with `schnorr448_verify` or `schnorr448::verify`. The library supports plain additive tweaks, watch-only child derivation, partial verification, counter-mode nonces and a stateless last signer.
@@ -100,14 +100,14 @@ deps/decaf448.zig/include/decaf448.h ──────────────�
 
 | File | Prod Lines | Prod SLOC* | Purpose |
 | --- | ---: | ---: | --- |
-| `src/hash.zig` | 154 | 110 | 12 domain tags, comptime-prehashed tagged SHA-256, 112-byte expansion, zeroizing RFC 2104 HMAC-SHA256 |
+| `src/hash.zig` | 331 | 233 | 12 domain tags, barriered CT 56B ops, tagged SHA-256, `HmacState` midstate KDF, word-aligned wiping |
 | `src/schnorr.zig` | 130 | 54 | Hedged deterministic 112-byte `(R \|\| s)` `sign` and strict non-malleable `verify` |
-| `src/bip32.zig` | 212 | 105 | `masterFromSeed`, `toExtendedPublic`, `deriveChildSecret`, `deriveChildPublic`, `deriveChildPublicWithTweak` |
-| `src/musig2.zig` | 1,140 | 765 | Cached-context MuSig2* multi-signatures, tweaking, blame, counter & stateless modes |
+| `src/bip32.zig` | 231 | 119 | `masterFromSeed`, `toExtendedPublic`, `deriveChildSecret`, `deriveChildPublic`, `deriveChildPublicWithTweak` |
+| `src/musig2.zig` | 1,147 | 768 | Cached-context MuSig2* multi-signatures, oblivious `sortPubkeys`, tweaking, blame, counter & stateless modes |
 | `src/root.zig` | 114 | 45 | Pure-Zig public module re-exports (zero C `export fn` symbols) |
-| `src/c_api.zig` | 844 | 592 | 18 `callconv(.c)` `schnorr448_*` exports, ABI layout assertions, null & aliasing guards, secret wiping |
+| `src/c_api.zig` | 837 | 585 | 18 `callconv(.c)` `schnorr448_*` exports, ABI layout assertions, null & aliasing guards, secret wiping |
 | `include/schnorr448.h` | 663 | 186 | Freestanding C99/C11/C++ header (`<stddef.h>`, `<stdint.h>`, `"decaf448.h"` only) |
-| **Total (`src/*.zig`)** | **2,594** | **1,671** | *(Plus inline unit, RFC 4231, MuSig2*, C ABI parity, and taint tests)* |
+| **Total (`src/*.zig`)** | **2,790** | **1,804** | *(Plus inline unit, RFC 4231, MuSig2*, C ABI parity, and taint tests)* |
 
 *\*Non-comment, non-blank production source lines (excluding inline `test` sections).*
 
@@ -143,6 +143,10 @@ python3 tests/reference.py
 # Verify freestanding 32-bit MCU cross-compilation (ARM Cortex-M4, zero libc)
 zig build check-embedded -Doptimize=ReleaseFast
 zig build check-embedded -Doptimize=ReleaseSmall
+
+# Trace-check constant-time execution of all 18 C API functions under QEMU
+# (Cortex-M4, AArch64, x86-64, RISC-V across optimize modes; see tools/ct-trace/README.md)
+zig build ct-check
 
 # Run native Schnorr, BIP-32, and MuSig2* microbenchmarks
 zig build bench -Doptimize=ReleaseFast
@@ -429,18 +433,19 @@ Representative medians on **Apple M3 Max** (`aarch64-macos`, Zig `0.17.1`, `Rele
 
 | Operation | `v0.1.0` Median | `v0.2.0` Median | `v0.2.0` Throughput | Speedup |
 | --- | ---: | ---: | ---: | ---: |
-| `schnorr.sign (hedged)` | `1,086.65 us` | **`70.40 us`** | `14,204 ops/s` | **15.44x** |
-| `schnorr.verify` | `1,087.69 us` | **`124.02 us`** | `8,063 ops/s` | **8.77x** |
-| `bip32.deriveChildSecret (normal)` | `544.04 us` | **`35.97 us`** | `27,800 ops/s` | **15.12x** |
-| `bip32.deriveChildPublicWithTweak` | `592.31 us` | **`52.08 us`** | `19,200 ops/s` | **11.37x** |
-| `musig2.keyAgg (2-of-2)` | `592.76 us` | **`106.79 us`** | `9,364 ops/s` | **5.55x** |
-| `musig2.nonceGen (hedged)` | `1,133.76 us` | **`86.49 us`** | `11,562 ops/s` | **13.11x** |
-| `musig2.sessionInit` | `639.44 us` | **`122.36 us`** | `8,173 ops/s` | **5.23x** |
-| `musig2.partialSign` *(w/ self-verify)* | `3,728.20 us` | **`328.21 us`** | `3,047 ops/s` | **11.36x** |
-| `musig2.partialVerify` | `1,702.93 us` | **`237.77 us`** | `4,206 ops/s` | **7.16x** |
-| `musig2.deterministicSign (2-of-2)` | `6,733.76 us` | **`712.67 us`** | `1,403 ops/s` | **9.45x** |
-| `musig2 2-of-2 round-trip (cached ctx)` | `10,584.97 us` | **`1,029.80 us`** | `971 ops/s` | **10.28x** |
-| `musig2 3-of-3 round-trip (full)` | `16,619.69 us` | **`1,648.08 us`** | `607 ops/s` | **10.08x** |
+| `schnorr.sign (hedged)` | `1,086.65 us` | **`70.43 us`** | `14,199 ops/s` | **15.43x** |
+| `schnorr.verify` | `1,087.69 us` | **`125.47 us`** | `7,970 ops/s` | **8.67x** |
+| `bip32.masterFromSeed (32B)` | `929.0 ns` | **`566.3 ns`** | `1,765,738 ops/s` | **1.64x** |
+| `bip32.deriveChildSecret (normal)` | `544.04 us` | **`35.98 us`** | `27,796 ops/s` | **15.12x** |
+| `bip32.deriveChildPublicWithTweak` | `592.31 us` | **`43.99 us`** | `22,734 ops/s` | **13.46x** |
+| `musig2.keyAgg (2-of-2)` | `592.76 us` | **`106.41 us`** | `9,398 ops/s` | **5.57x** |
+| `musig2.nonceGen (hedged)` | `1,133.76 us` | **`87.02 us`** | `11,492 ops/s` | **13.03x** |
+| `musig2.sessionInit` | `639.44 us` | **`122.74 us`** | `8,147 ops/s` | **5.21x** |
+| `musig2.partialSign` *(w/ self-verify)* | `3,728.20 us` | **`303.17 us`** | `3,299 ops/s` | **12.30x** |
+| `musig2.partialVerify` | `1,702.93 us` | **`238.84 us`** | `4,187 ops/s` | **7.13x** |
+| `musig2.deterministicSign (2-of-2)` | `6,733.76 us` | **`526.32 us`** | `1,900 ops/s` | **12.79x** |
+| `musig2 2-of-2 round-trip (cached ctx)` | `10,584.97 us` | **`980.51 us`** | `1,020 ops/s` | **10.80x** |
+| `musig2 3-of-3 round-trip (full)` | `16,619.69 us` | **`1,581.24 us`** | `632 ops/s` | **10.51x** |
 
 See [`bench/README.md`](bench/README.md) for the complete 21-operation table, per-primitive breakdown, and comparison against other Curve448 / Decaf448 libraries (`libdecaf`, `crrl`, `frost-ed448`, `ed448-goldilocks-plus`, `cx448`, `curve448`, and `@noble/curves`).
 
@@ -469,27 +474,28 @@ Follow the bottom-up methodology below rather than reading files in random order
 
 Audit strictly from the bottom of the dependency graph upward, checking every concrete invariant below.
 
-#### Phase 1 — Transcripts, Tagged Hashing & HMAC: `src/hash.zig` (110 SLOC)
+#### Phase 1 — Transcripts, Constant-Time Helpers, Tagged Hashing & HMAC: `src/hash.zig` (233 SLOC)
 
 Check these five high-risk areas line-by-line:
 
-1. **Domain-separation table (`tags`)**:
+1. **Domain-separation table (`tags`) & constant-time helpers (`ctBarrierU32`, `ctMaskU8`, `ctEql56`, `ctLessThan56`, `ctSelect56`, `ctCondSwap56`)**:
    - Confirm all **12** tag strings are pairwise distinct, human-readable, and used in non-overlapping cryptographic roles:
      - Single-signer Schnorr: `schnorr_aux`, `schnorr_nonce`, `schnorr_challenge` (shared with MuSig2* final challenge $e$)
      - BIP-32 HMAC: `bip32_master`, `bip32_tweak` (counters `1..4`), `bip32_chain` (counter `0x01`)
      - MuSig2*: `musig_keyagg_list`, `musig_keyagg_coeff`, `musig_aux`, `musig_nonce`, `musig_noncecoef`, `musig_det_nonce`
    - Confirm no call site passes raw untagged SHA-256 or reuses a tag across different transcript shapes.
+   - Confirm `ctEql56`, `ctLessThan56`, and `ctMaskU8` route both boolean results and selection masks through `*const volatile u32` barriers (`ctBarrierU32`) so LLVM cannot short-circuit 56-byte equality/ordering or lower masked selections into branches.
 2. **BIP-340-style tagged SHA-256 (`tagHash`, `taggedInit`, `taggedSha256`)**:
    - Confirm `taggedInit` hashes `SHA256(tag) || SHA256(tag)` (exact 64-byte SHA-256 block) at `comptime` and matches a runtime evaluation.
-   - Confirm `taggedSha256` wipes its `Sha256` state via `defer std.crypto.secureZero(u8, std.mem.asBytes(&h))`.
-3. **Wide scalar expansion** uses `expandTaggedBlocks`, `expandTaggedToScalar` and `expandTagged56`.
-   - Confirm `expandTaggedToScalar` takes the first 112 bytes of the four tagged blocks with counters `0..3`. For uniformly random input to the reduction, the statistical distance from uniform is at most $\ell / (4 \cdot 2^{896}) < 2^{-452}$. This bounds only the reduction step. Expansion preserves the entropy limits of its inputs.
+   - Confirm `taggedSha256` wipes its `Sha256` state via `defer wipeSha256(&h)` (word-sized `secureZero`).
+3. **Wide scalar expansion** uses `expandTaggedBlocks`, `expandTaggedToScalar`, `expandTaggedPairToScalars`, and `expandTagged56`.
+   - Confirm `expandTaggedToScalar` and `expandTaggedPairToScalars` take the first 112 bytes of the four tagged blocks with counters `0..3`. For uniformly random input to the reduction, the statistical distance from uniform is at most $\ell / (4 \cdot 2^{896}) < 2^{-452}$. This bounds only the reduction step. Expansion preserves the entropy limits of its inputs.
    - Confirm `expandTagged56` evaluates **2** counter blocks (`0, 1`, 64 bytes) and slices `buf[0..56]`.
-   - Confirm `base`, every per-iteration `h`, and `buf` all have immediate `defer std.crypto.secureZero(...)`.
-4. **RFC 2104 HMAC-SHA256 (`hmacSha256`)**:
-   - Verify exact RFC 2104 compliance and confirm **all 7** secret stack buffers have immediate `defer std.crypto.secureZero`: `key_block`, `key_hash`, `i_key_pad`, `o_key_pad`, `inner_hash`, `inner_digest`, and `outer_hash`.
-5. **HMAC scalar expansion (`expandHmacToScalar`)**:
-   - Confirm 1-based counters `1..4` over `HMAC-SHA256(prk, domain || counter)`, taking `buf[0..112]` into `Scalar.fromBytesWide`, and `defer std.crypto.secureZero(u8, &buf)`.
+   - Confirm `base`, `h`, and `buf` all have immediate `defer` zeroization.
+4. **RFC 2104 HMAC-SHA256 (`HmacState`, `hmacSha256`)**:
+   - Verify exact RFC 2104 compliance and confirm all secret stack buffers and midstates have immediate `defer` zeroization: `key_block`, `key_hash`, `pad`, `inner`, `outer`, `inner_hash`, `inner_digest`, and `outer_hash`.
+5. **HMAC scalar expansion (`HmacState.expandToScalar`, `expandHmacToScalar`)**:
+   - Confirm 1-based counters `1..4` over `HMAC-SHA256(prk, domain || counter)`, taking `buf[0..112]` into `Scalar.fromBytesWide`, and `defer wipeAligned(128, &buf)`.
 
 #### Phase 2 — Hedged Deterministic Schnorr Signatures: `src/schnorr.zig` (54 SLOC)
 
@@ -861,10 +867,11 @@ Inspect `schnorr448_sign`, `schnorr448_bip32_master_from_seed`, `schnorr448_bip3
 - **Verify zeroization survived optimization**: Confirm volatile zero-fill loops / `secureZero` stores remain present in lowered epilogues (on both success and error paths) for `Sha256` states, `key_block`, `i_key_pad`, `o_key_pad`, `prk`, `masked_x`, `k`, `k1`, `k2`, `x`, `tweak`, `secnonce`, and C ABI staging buffers.
 - **Stack footprint on embedded MCUs**: Sum the stack-frame allocations (`sub sp, #...`) along the deepest call paths in the Cortex-M4 disassembly to confirm peak stack usage fits within your firmware's stack budget.
 
-#### C. Dynamic Constant-Time Taint & Timing Tests
+#### C. Dynamic Constant-Time Trace, Taint & Timing Tests
 
 An ordinary `zig build test` run checks functional results. The `classify` and `declassify` annotations require active instrumentation to provide any information about secret-dependent execution. Test success alone cannot establish constant-time behavior.
 
+- **Executed-trace check (`zig build ct-check`)**: Runs every C API function (`schnorr448_sign`, `schnorr448_verify`, all 5 `schnorr448_bip32_*` functions, and all 11 `schnorr448_musig2_*` functions) bare-metal under QEMU across 18 configurations (Cortex-M4, AArch64 `generic`/`apple_m1`/`neoverse_n1`, x86-64 `x86_64`/`x86_64_v3`, and RISC-V `baseline_rv64` in `ReleaseFast`, `ReleaseSafe`, `ReleaseSmall`, and `Debug`) and fails if any two inputs produce distinct instruction-address or memory-access traces (`-Dct-diff=<a>,<b>` pinpoints the first divergence; see [`tools/ct-trace/README.md`](tools/ct-trace/README.md)).
 - **Valgrind / `ctgrind` taint check**: `src/schnorr.zig`, `src/bip32.zig`, `src/musig2.zig`, `src/root.zig`, and `src/c_api.zig` include dedicated tests wrapping secret inputs (`sk`, `aux_rand`, `seed`, `parent.seckey`, `parent.chain_code`, `session_rand`, `secnonce`) with `std.crypto.timing_safe.classify` and `declassify` (which emit Valgrind memcheck client requests). On a Valgrind-supported Linux host (`x86_64-linux-gnu` / `aarch64-linux-gnu`), build the release test binary with `-fvalgrind` and run under Valgrind to confirm zero `"Conditional jump or move depends on uninitialised value(s)"` diagnostics on secret paths:
   ```sh
   zig test -fvalgrind -OReleaseFast --test-no-exec -femit-bin=/tmp/schnorr448-test \
