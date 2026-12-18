@@ -1,0 +1,556 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1720" height="1215" viewBox="0 0 1720 1215" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="0" y2="1215" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#090d16"/>
+      <stop offset="100%" stop-color="#0b101b"/>
+    </linearGradient>
+    <radialGradient id="glowAmber" cx="12%" cy="0%" r="55%">
+      <stop offset="0%" stop-color="#f7a41d" stop-opacity="0.11"/>
+      <stop offset="100%" stop-color="#f7a41d" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowCyan" cx="90%" cy="8%" r="50%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.09"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="heroRowGrad" x1="44" y1="0" x2="1676" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f7a41d" stop-opacity="0.14"/>
+      <stop offset="60%" stop-color="#f7a41d" stop-opacity="0.055"/>
+      <stop offset="100%" stop-color="#10b981" stop-opacity="0.08"/>
+    </linearGradient>
+    <linearGradient id="kpiHeroGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f7a41d" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#0f172a" stop-opacity="0.90"/>
+    </linearGradient>
+    <linearGradient id="kpiCardGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1e293b" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#0f172a" stop-opacity="0.88"/>
+    </linearGradient>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif; }
+      .mono { font-family: "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace; font-variant-numeric: tabular-nums; }
+    </style>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1720" height="1215" fill="url(#bgGrad)"/>
+  <rect width="1720" height="1215" fill="url(#glowAmber)"/>
+  <rect width="1720" height="1215" fill="url(#glowCyan)"/>
+
+  <!-- Header Eyebrow -->
+  <rect x="44" y="38" width="596" height="26" rx="13" fill="#f7a41d" fill-opacity="0.12" stroke="#f7a41d" stroke-opacity="0.34"/>
+  <circle cx="60" cy="51" r="3.5" fill="#f7a41d"/>
+  <text x="72" y="55" class="sans" font-size="11.5" font-weight="700" letter-spacing="0.95" fill="#fbbf24">RFC 9496 DECAF448 • SCHNORR, BIP-32 &amp; BIP-0327 MUSIG2* BENCHMARK SUITE</text>
+
+  <!-- Title & Subtitle -->
+  <text x="44" y="98" class="sans" font-size="30" font-weight="800" fill="#ffffff">
+    <tspan fill="#fbbf24">schnorr448.zig</tspan> vs. Curve448 / Decaf448 Ecosystem
+  </text>
+  <text x="44" y="122" class="sans" font-size="14" fill="#94a3b8">
+    Measured medians on <tspan font-weight="700" fill="#cbd5e1">Apple M3 Max</tspan> (<tspan class="mono">aarch64-macos</tspan>, Zig <tspan class="mono">0.17.1 ReleaseFast</tspan>, <tspan class="mono">clang -O3</tspan>, <tspan class="mono">cargo --release</tspan>). Portable 32-bit
+  </text>
+  <text x="44" y="142" class="sans" font-size="14" fill="#94a3b8">
+    <tspan class="mono">u32×u32→u64</tspan> limbs • zero inline assembly • zero <tspan class="mono">u128</tspan> • zero <tspan class="mono">libc</tspan> • zero heap allocation.
+  </text>
+
+  <!-- KPI Cards -->
+  <g transform="translate(950, 42)">
+    <rect x="0" y="0" width="174" height="86" rx="12" fill="url(#kpiHeroGrad)" stroke="#f7a41d" stroke-opacity="0.48"/>
+    <text x="14" y="24" class="sans" font-size="10.5" font-weight="700" letter-spacing="0.6" fill="#94a3b8">SCHNORR SIGN</text>
+    <text x="14" y="52" class="mono" font-size="20" font-weight="800" fill="#fbbf24">70.3 μs</text>
+    <text x="14" y="72" class="mono" font-size="10.5" font-weight="600" fill="#34d399">14,217/s • 15.4× vs v0.1</text>
+
+    <rect x="184" y="0" width="174" height="86" rx="12" fill="url(#kpiCardGrad)" stroke="#94a3b8" stroke-opacity="0.25"/>
+    <text x="198" y="24" class="sans" font-size="10.5" font-weight="700" letter-spacing="0.6" fill="#94a3b8">SCHNORR VERIFY</text>
+    <text x="198" y="52" class="mono" font-size="20" font-weight="800" fill="#ffffff">125.0 μs</text>
+    <text x="198" y="72" class="mono" font-size="10.5" font-weight="600" fill="#34d399">7,998 ver/s • Strict CT</text>
+
+    <rect x="368" y="0" width="174" height="86" rx="12" fill="url(#kpiCardGrad)" stroke="#94a3b8" stroke-opacity="0.25"/>
+    <text x="382" y="24" class="sans" font-size="10.5" font-weight="700" letter-spacing="0.6" fill="#94a3b8">MUSIG2* 2-OF-2</text>
+    <text x="382" y="52" class="mono" font-size="20" font-weight="800" fill="#ffffff">981.9 μs</text>
+    <text x="382" y="72" class="mono" font-size="10.5" font-weight="600" fill="#34d399">4.6×+ vs FROST-Ed448</text>
+
+    <rect x="552" y="0" width="174" height="86" rx="12" fill="url(#kpiCardGrad)" stroke="#94a3b8" stroke-opacity="0.25"/>
+    <text x="566" y="24" class="sans" font-size="10.5" font-weight="700" letter-spacing="0.6" fill="#94a3b8">VS. RUST CRATES</text>
+    <text x="566" y="52" class="mono" font-size="20" font-weight="800" fill="#ffffff">3.9×–15.5×</text>
+    <text x="566" y="72" class="mono" font-size="10.5" font-weight="600" fill="#34d399">Faster signing &amp; group</text>
+  </g>
+
+  <!-- PANEL 1 -->
+  <rect x="44" y="168" width="1632" height="516" rx="14" fill="#111827" fill-opacity="0.90" stroke="#94a3b8" stroke-opacity="0.25"/>
+  <rect x="44" y="168" width="1632" height="46" rx="14" fill="#1e293b" fill-opacity="0.52"/>
+  <line x1="44" y1="214" x2="1676" y2="214" stroke="#94a3b8" stroke-opacity="0.16"/>
+
+  <rect x="64" y="180" width="22" height="22" rx="6" fill="#f7a41d" fill-opacity="0.18" stroke="#f7a41d" stroke-opacity="0.42"/>
+  <text x="75" y="195" text-anchor="middle" class="sans" font-size="12" font-weight="800" fill="#fbbf24">1</text>
+  <text x="96" y="196" class="sans" font-size="15" font-weight="700" fill="#f8fafc">Signature, Multi-Signature &amp; Wire-Level Group Performance (Lower Latency is Better)</text>
+  <text x="1656" y="195" text-anchor="end" class="sans" font-size="12" fill="#94a3b8">5-run medians of 7 timed trials • relative speed vs <tspan font-weight="700" fill="#fbbf24">schnorr448.zig v0.2.0</tspan></text>
+
+  <!-- Panel 1 Table Header -->
+  <rect x="45" y="214" width="1630" height="48" fill="#0f172a" fill-opacity="0.75"/>
+  <line x1="44" y1="262" x2="1676" y2="262" stroke="#94a3b8" stroke-opacity="0.24"/>
+  <text x="64" y="246" class="sans" font-size="11" font-weight="700" letter-spacing="0.6" fill="#94a3b8">IMPLEMENTATION &amp; ARITHMETIC</text>
+
+  <text x="698" y="236" text-anchor="end" class="sans" font-size="11" font-weight="700" letter-spacing="0.6" fill="#94a3b8">BASE-POINT MUL</text>
+  <text x="698" y="251" text-anchor="end" class="sans" font-size="10" fill="#64748b">Wire 56B (in-mem)</text>
+
+  <text x="938" y="236" text-anchor="end" class="sans" font-size="11" font-weight="700" letter-spacing="0.6" fill="#94a3b8">VAR-BASE MUL</text>
+  <text x="938" y="251" text-anchor="end" class="sans" font-size="10" fill="#64748b">Wire ECDH (in-mem)</text>
+
+  <text x="1178" y="236" text-anchor="end" class="sans" font-size="11" font-weight="700" letter-spacing="0.6" fill="#94a3b8">SINGLE-SIG SIGN</text>
+  <text x="1178" y="251" text-anchor="end" class="sans" font-size="10" fill="#64748b">From sk (derives pk + R)</text>
+
+  <text x="1418" y="236" text-anchor="end" class="sans" font-size="11" font-weight="700" letter-spacing="0.6" fill="#94a3b8">SINGLE-SIG VERIFY</text>
+  <text x="1418" y="251" text-anchor="end" class="sans" font-size="10" fill="#64748b">Constant-time check</text>
+
+  <text x="1656" y="236" text-anchor="end" class="sans" font-size="11" font-weight="700" letter-spacing="0.6" fill="#94a3b8">2-OF-2 MULTI-SIG</text>
+  <text x="1656" y="251" text-anchor="end" class="sans" font-size="10" fill="#64748b">Round 1 / Full Session</text>
+
+  <!-- Row 1: Hero schnorr448.zig v0.2.0 -->
+  <g transform="translate(0, 262)">
+    <rect x="45" y="0" width="1630" height="72" fill="url(#heroRowGrad)"/>
+    <rect x="45" y="0" width="4" height="72" fill="#f7a41d"/>
+    <line x1="44" y1="72" x2="1676" y2="72" stroke="#f7a41d" stroke-opacity="0.36"/>
+    <rect x="64" y="15" width="34" height="19" rx="5" fill="#f7a41d" fill-opacity="0.18" stroke="#f7a41d" stroke-opacity="0.4"/>
+    <text x="81" y="28" text-anchor="middle" class="sans" font-size="10.5" font-weight="700" fill="#fbbf24">Zig</text>
+    <text x="106" y="29" class="sans" font-size="14" font-weight="700" fill="#fbbf24">schnorr448.zig v0.2.0</text>
+    <text x="64" y="50" class="sans" font-size="11.5" fill="#cbd5e1">Decaf448 Schnorr + BIP-32 + MuSig2* • 32-bit 2-lane SIMD limbs, 0 asm, 0 u128</text>
+
+    <text x="646" y="28" text-anchor="end" class="mono" font-size="14" font-weight="700" fill="#fbbf24">34.3 μs</text>
+    <rect x="652" y="15" width="46" height="18" rx="4" fill="#f7a41d" fill-opacity="0.18" stroke="#f7a41d" stroke-opacity="0.4"/>
+    <text x="675" y="28" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#fbbf24">1.00×</text>
+    <rect x="574" y="38" width="124" height="5" rx="2.5" fill="#94a3b8" fill-opacity="0.14"/>
+    <rect x="574" y="38" width="12" height="5" rx="2.5" fill="#fbbf24"/>
+    <text x="698" y="57" text-anchor="end" class="mono" font-size="10.5" fill="#94a3b8">26.4 μs in-mem • 7.5 μs dec</text>
+
+    <text x="886" y="28" text-anchor="end" class="mono" font-size="14" font-weight="700" fill="#fbbf24">95.7 μs</text>
+    <rect x="892" y="15" width="46" height="18" rx="4" fill="#f7a41d" fill-opacity="0.18" stroke="#f7a41d" stroke-opacity="0.4"/>
+    <text x="915" y="28" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#fbbf24">1.00×</text>
+    <rect x="814" y="38" width="124" height="5" rx="2.5" fill="#94a3b8" fill-opacity="0.14"/>
+    <rect x="814" y="38" width="20" height="5" rx="2.5" fill="#fbbf24"/>
+    <text x="938" y="57" text-anchor="end" class="mono" font-size="10.5" fill="#94a3b8">79.7 μs in-mem • 4-bit win</text>
+
+    <text x="1116" y="28" text-anchor="end" class="mono" font-size="14" font-weight="700" fill="#fbbf24">70.3 μs</text>
+    <rect x="1122" y="15" width="56" height="18" rx="4" fill="#f7a41d" fill-opacity="0.18" stroke="#f7a41d" stroke-opacity="0.4"/>
+    <text x="1150" y="28" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#fbbf24">14.2k/s</text>
+    <rect x="1054" y="38" width="124" height="5" rx="2.5" fill="#94a3b8" fill-opacity="0.14"/>
+    <rect x="1054" y="38" width="9" height="5" rx="2.5" fill="#fbbf24"/>
+    <text x="1178" y="57" text-anchor="end" class="mono" font-size="10.5" fill="#94a3b8">~35.5 μs w/ cached KeyPair</text>
+
+    <text x="1360" y="28" text-anchor="end" class="mono" font-size="14" font-weight="700" fill="#fbbf24">125.0 μs</text>
+    <rect x="1366" y="15" width="52" height="18" rx="4" fill="#f7a41d" fill-opacity="0.18" stroke="#f7a41d" stroke-opacity="0.4"/>
+    <text x="1392" y="28" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#fbbf24">8.0k/s</text>
+    <rect x="1294" y="38" width="124" height="5" rx="2.5" fill="#94a3b8" fill-opacity="0.14"/>
+    <rect x="1294" y="38" width="14" height="5" rx="2.5" fill="#fbbf24"/>
+    <text x="1418" y="57" text-anchor="end" class="mono" font-size="10.5" fill="#94a3b8">Strict RFC 9496 canonical</text>
+
+    <text x="1592" y="28" text-anchor="end" class="mono" font-size="14" font-weight="700" fill="#fbbf24">981.9 μs</text>
+    <rect x="1598" y="15" width="58" height="18" rx="4" fill="#10b981" fill-opacity="0.16" stroke="#34d399" stroke-opacity="0.38"/>
+    <text x="1627" y="28" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#34d399">MuSig2*</text>
+    <rect x="1532" y="38" width="124" height="5" rx="2.5" fill="#94a3b8" fill-opacity="0.14"/>
+    <rect x="1532" y="38" width="27" height="5" rx="2.5" fill="#fbbf24"/>
+    <text x="1656" y="57" text-anchor="end" class="mono" font-size="10.5" fill="#94a3b8">R1: 86.7 μs (incl. 2× self-ver)</text>
+  </g>
+
+  <!-- Row 2: C libdecaf -->
+  <g transform="translate(0, 334)">
+    <rect x="45" y="0" width="1630" height="70" fill="#ffffff" fill-opacity="0.015"/>
+    <line x1="44" y1="70" x2="1676" y2="70" stroke="#94a3b8" stroke-opacity="0.14"/>
+    <rect x="64" y="15" width="26" height="19" rx="5" fill="#38bdf8" fill-opacity="0.15" stroke="#38bdf8" stroke-opacity="0.32"/>
+    <text x="77" y="28" text-anchor="middle" class="sans" font-size="10.5" font-weight="700" fill="#7dd3fc">C</text>
+    <text x="98" y="29" class="sans" font-size="13.5" font-weight="700" fill="#f8fafc">libdecaf (ed448goldilocks)</text>
+    <text x="64" y="50" class="sans" font-size="11.5" fill="#64748b">clang -O3 • 64-bit uint64_t[8] + __uint128_t widens • RFC 8032 Ed448 only</text>
+
+    <text x="646" y="28" text-anchor="end" class="mono" font-size="13.5" font-weight="700" fill="#34d399">23.1 μs</text>
+    <rect x="652" y="15" width="46" height="18" rx="4" fill="#38bdf8" fill-opacity="0.12" stroke="#38bdf8" stroke-opacity="0.3"/>
+    <text x="675" y="28" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#38bdf8">0.67×</text>
+    <rect x="574" y="38" width="124" height="5" rx="2.5" fill="#94a3b8" fill-opacity="0.14"/>
+    <rect x="574" y="38" width="8" height="5" rx="2.5" fill="#38bdf8"/>
+    <text x="698" y="57" text-anchor="end" class="mono" font-size="10.5" fill="#64748b">6.4 μs decode (u128)</text>
+
+    <text x="886" y="28" text-anchor="end" class="mono" font-size="13.5" font-weight="700" fill="#34d399">78.5 μs</text>
+    <rect x="892" y="15" width="46" height="18" rx="4" fill="#38bdf8" fill-opacity="0.12" stroke="#38bdf8" stroke-opacity="0.3"/>
+    <text x="915" y="28" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#38bdf8">0.82×</text>
+    <rect x="814" y="38" width="124" height="5" rx="2.5" fill="#94a3b8" fill-opacity="0.14"/>
+    <rect x="814" y="38" width="16" height="5" rx="2.5" fill="#38bdf8"/>
+    <text x="938" y="57" text-anchor="end" class="mono" font-size="10.5" fill="#64748b">arch_ref64 Karatsuba</text>
+
+    <text x="1126" y="28" text-anchor="end" class="mono" font-size="13.5" font-weight="700" fill="#f1f5f9">~55–70 μs</text>
+    <rect x="1132" y="15" width="46" height="18" rx="4" fill="#38bdf8" fill-opacity="0.12" stroke="#38bdf8" stroke-opacity="0.3"/>
+    <text x="1155" y="28" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#38bdf8">~0.9×</text>
+    <rect x="1054" y="38" width="124" height="5" rx="2.5" fill="#94a3b8" fill-opacity="0.14"/>
+    <rect x="1054" y="38" width="8" height="5" rx="2.5" fill="#38bdf8"/>
+    <text x="1178" y="57" text-anchor="end" class="mono" font-size="10.5" fill="#64748b">Cofactor-4 Ed448 (57B/114B)</text>
+
+    <text x="1362" y="28" text-anchor="end" class="mono" font-size="13.5" font-weight="700" fill="#f1f5f9">~98–115 μs</text>
+    <rect x="1368" y="15" width="50" height="18" rx="4" fill="#38bdf8" fill-opacity="0.12" stroke="#38bdf8" stroke-opacity="0.3"/>
+    <text x="1393" y="28" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#38bdf8">~0.85×</text>
+    <rect x="1294" y="38" width="124" height="5" rx="2.5" fill="#94a3b8" fill-opacity="0.14"/>
+    <rect x="1294" y="38" width="12" height="5" rx="2.5" fill="#38bdf8"/>
+    <text x="1418" y="57" text-anchor="end" class="mono" font-size="10.5" fill="#64748b">Cofactor-4 Ed448 only</text>
+
+    <text x="1656" y="40" text-anchor="end" class="sans" font-style="italic" font-size="12" fill="#475569">— No MuSig2 / FROST</text>
+  </g>
+
+  <!-- Row 3: ed448-goldilocks v0.9.0 -->
+  <g transform="translate(0, 404)">
+    <line x1="44" y1="70" x2="1676" y2="70" stroke="#94a3b8" stroke-opacity="0.14"/>
+    <rect x="64" y="15" width="40" height="19" rx="5" fill="#fb923c" fill-opacity="0.14" stroke="#fb923c" stroke-opacity="0.3"/>
+    <text x="84" y="28" text-anchor="middle" class="sans" font-size="10.5" font-weight="700" fill="#fdba74">Rust</text>
+    <text x="112" y="29" class="sans" font-size="13.5" font-weight="700" fill="#f8fafc">ed448-goldilocks v0.9.0</text>
+    <text x="64" y="50" class="sans" font-size="11.5" fill="#64748b">cargo --release • fiat_u64_backend (64×64→128-bit) • Ed448 EdDSA</text>
+
+    <text x="614" y="28" text-anchor="end" class="mono" font-size="13.5" font-weight="700" fill="#f1f5f9">232.4 μs</text>
+    <rect x="620" y="15" width="78" height="18" rx="4" fill="#fb7185" fill-opacity="0.10" stroke="#fb7185" stroke-opacity="0.25"/>
+    <text x="659" y="28" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#fda4af">6.8× slower</text>
+    <rect x="574" y="38" width="124" height="5" rx="2.5" fill="#94a3b8" fill-opacity="0.14"/>
+    <rect x="574" y="38" width="53" height="5" rx="2.5" fill="#94a3b8"/>
+    <text x="698" y="57" text-anchor="end" class="mono" font-size="10.5" fill="#64748b">8.2 μs decode</text>
+
+    <text x="854" y="28" text-anchor="end" class="mono" font-size="13.5" font-weight="700" fill="#f1f5f9">241.4 μs</text>
+    <rect x="860" y="15" width="78" height="18" rx="4" fill="#fb7185" fill-opacity="0.10" stroke="#fb7185" stroke-opacity="0.25"/>
+    <text x="899" y="28" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#fda4af">2.5× slower</text>
+    <rect x="814" y="38" width="124" height="5" rx="2.5" fill="#94a3b8" fill-opacity="0.14"/>
+    <rect x="814" y="38" width="49" height="5" rx="2.5" fill="#94a3b8"/>
+    <text x="938" y="57" text-anchor="end" class="mono" font-size="10.5" fill="#64748b">Wire ECDH</text>
+
+    <text x="1094" y="28" text-anchor="end" class="mono" font-size="13.5" font-weight="700" fill="#f1f5f9">~475 μs</text>
+    <rect x="1100" y="15" width="78" height="18" rx="4" fill="#fb7185" fill-opacity="0.10" stroke="#fb7185" stroke-opacity="0.25"/>
+    <text x="1139" y="28" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#fda4af">6.8× slower</text>
+    <rect x="1054" y="38" width="124" height="5" rx="2.5" fill="#94a3b8" fill-opacity="0.14"/>
+    <rect x="1054" y="38" width="54" height="5" rx="2.5" fill="#94a3b8"/>
+    <text x="1178" y="57" text-anchor="end" class="mono" font-size="10.5" fill="#64748b">Ed448 EdDSA</text>
+
+    <text x="1334" y="28" text-anchor="end" class="mono" font-size="13.5" font-weight="700" fill="#f1f5f9">~490 μs</text>
+    <rect x="1340" y="15" width="78" height="18" rx="4" fill="#fb7185" fill-opacity="0.10" stroke="#fb7185" stroke-opacity="0.25"/>
+    <text x="1379" y="28" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#fda4af">3.9× slower</text>
+    <rect x="1294" y="38" width="124" height="5" rx="2.5" fill="#94a3b8" fill-opacity="0.14"/>
+    <rect x="1294" y="38" width="51" height="5" rx="2.5" fill="#94a3b8"/>
+    <text x="1418" y="57" text-anchor="end" class="mono" font-size="10.5" fill="#64748b">Ed448 EdDSA</text>
+
+    <text x="1656" y="40" text-anchor="end" class="sans" font-style="italic" font-size="12" fill="#475569">— No MuSig2 / FROST</text>
+  </g>
+
+  <!-- Row 4: cx448 v0.1.1 -->
+  <g transform="translate(0, 474)">
+    <rect x="45" y="0" width="1630" height="70" fill="#ffffff" fill-opacity="0.015"/>
+    <line x1="44" y1="70" x2="1676" y2="70" stroke="#94a3b8" stroke-opacity="0.14"/>
+    <rect x="64" y="15" width="40" height="19" rx="5" fill="#fb923c" fill-opacity="0.14" stroke="#fb923c" stroke-opacity="0.3"/>
+    <text x="84" y="28" text-anchor="middle" class="sans" font-size="10.5" font-weight="700" fill="#fdba74">Rust</text>
+    <text x="112" y="29" class="sans" font-size="13.5" font-weight="700" fill="#f8fafc">cx448 v0.1.1</text>
+    <text x="64" y="50" class="sans" font-size="11.5" fill="#64748b">cargo --release • no_std Rust • RFC 8032 Ed448 EdDSA only</text>
+
+    <text x="608" y="28" text-anchor="end" class="mono" font-size="13.5" font-weight="700" fill="#f1f5f9">512.5 μs</text>
+    <rect x="614" y="15" width="84" height="18" rx="4" fill="#fb7185" fill-opacity="0.10" stroke="#fb7185" stroke-opacity="0.25"/>
+    <text x="656" y="28" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#fda4af">14.9× slower</text>
+    <rect x="574" y="38" width="124" height="5" rx="2.5" fill="#94a3b8" fill-opacity="0.14"/>
+    <rect x="574" y="38" width="116" height="5" rx="2.5" fill="#fb7185"/>
+    <text x="698" y="57" text-anchor="end" class="mono" font-size="10.5" fill="#64748b">24.0 μs decode</text>
+
+    <text x="854" y="28" text-anchor="end" class="mono" font-size="13.5" font-weight="700" fill="#f1f5f9">536.1 μs</text>
+    <rect x="860" y="15" width="78" height="18" rx="4" fill="#fb7185" fill-opacity="0.10" stroke="#fb7185" stroke-opacity="0.25"/>
+    <text x="899" y="28" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#fda4af">5.6× slower</text>
+    <rect x="814" y="38" width="124" height="5" rx="2.5" fill="#94a3b8" fill-opacity="0.14"/>
+    <rect x="814" y="38" width="109" height="5" rx="2.5" fill="#fb7185"/>
+    <text x="938" y="57" text-anchor="end" class="mono" font-size="10.5" fill="#64748b">Wire ECDH</text>
+
+    <text x="1088" y="28" text-anchor="end" class="mono" font-size="13.5" font-weight="700" fill="#f1f5f9">~1,035 μs</text>
+    <rect x="1094" y="15" width="84" height="18" rx="4" fill="#fb7185" fill-opacity="0.10" stroke="#fb7185" stroke-opacity="0.25"/>
+    <text x="1136" y="28" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#fda4af">14.7× slower</text>
+    <rect x="1054" y="38" width="124" height="5" rx="2.5" fill="#94a3b8" fill-opacity="0.14"/>
+    <rect x="1054" y="38" width="118" height="5" rx="2.5" fill="#fb7185"/>
+    <text x="1178" y="57" text-anchor="end" class="mono" font-size="10.5" fill="#64748b">Ed448 EdDSA</text>
+
+    <text x="1334" y="28" text-anchor="end" class="mono" font-size="13.5" font-weight="700" fill="#f1f5f9">~1,075 μs</text>
+    <rect x="1340" y="15" width="78" height="18" rx="4" fill="#fb7185" fill-opacity="0.10" stroke="#fb7185" stroke-opacity="0.25"/>
+    <text x="1379" y="28" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#fda4af">8.6× slower</text>
+    <rect x="1294" y="38" width="124" height="5" rx="2.5" fill="#94a3b8" fill-opacity="0.14"/>
+    <rect x="1294" y="38" width="113" height="5" rx="2.5" fill="#fb7185"/>
+    <text x="1418" y="57" text-anchor="end" class="mono" font-size="10.5" fill="#64748b">Ed448 EdDSA</text>
+
+    <text x="1656" y="40" text-anchor="end" class="sans" font-style="italic" font-size="12" fill="#475569">— No MuSig2 / FROST</text>
+  </g>
+
+  <!-- Row 5: ed448-goldilocks-plus / frost-ed448 -->
+  <g transform="translate(0, 544)">
+    <line x1="44" y1="70" x2="1676" y2="70" stroke="#94a3b8" stroke-opacity="0.14"/>
+    <rect x="64" y="15" width="40" height="19" rx="5" fill="#fb923c" fill-opacity="0.14" stroke="#fb923c" stroke-opacity="0.3"/>
+    <text x="84" y="28" text-anchor="middle" class="sans" font-size="10.5" font-weight="700" fill="#fdba74">Rust</text>
+    <text x="112" y="29" class="sans" font-size="13.5" font-weight="700" fill="#f8fafc">ed448-goldilocks-plus v0.18 / frost-ed448 v3.0</text>
+    <text x="64" y="50" class="sans" font-size="11.5" fill="#64748b">Zcash RFC 9591 FROST(Ed448) • requires interactive DKG / trusted dealer + alloc</text>
+
+    <text x="608" y="28" text-anchor="end" class="mono" font-size="13.5" font-weight="700" fill="#f1f5f9">538.9 μs</text>
+    <rect x="614" y="15" width="84" height="18" rx="4" fill="#fb7185" fill-opacity="0.10" stroke="#fb7185" stroke-opacity="0.25"/>
+    <text x="656" y="28" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#fda4af">15.7× slower</text>
+    <rect x="574" y="38" width="124" height="5" rx="2.5" fill="#fb7185"/>
+    <text x="698" y="57" text-anchor="end" class="mono" font-size="10.5" fill="#64748b">29.3 μs decode</text>
+
+    <text x="854" y="28" text-anchor="end" class="mono" font-size="13.5" font-weight="700" fill="#f1f5f9">608.9 μs</text>
+    <rect x="860" y="15" width="78" height="18" rx="4" fill="#fb7185" fill-opacity="0.10" stroke="#fb7185" stroke-opacity="0.25"/>
+    <text x="899" y="28" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#fda4af">6.4× slower</text>
+    <rect x="814" y="38" width="124" height="5" rx="2.5" fill="#fb7185"/>
+    <text x="938" y="57" text-anchor="end" class="mono" font-size="10.5" fill="#64748b">Wire ECDH</text>
+
+    <text x="1088" y="28" text-anchor="end" class="mono" font-size="13.5" font-weight="700" fill="#f1f5f9">~1,090 μs</text>
+    <rect x="1094" y="15" width="84" height="18" rx="4" fill="#fb7185" fill-opacity="0.10" stroke="#fb7185" stroke-opacity="0.25"/>
+    <text x="1136" y="28" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#fda4af">15.5× slower</text>
+    <rect x="1054" y="38" width="124" height="5" rx="2.5" fill="#fb7185"/>
+    <text x="1178" y="57" text-anchor="end" class="mono" font-size="10.5" fill="#64748b">Cofactor-4 Ed448 Schnorr</text>
+
+    <text x="1334" y="28" text-anchor="end" class="mono" font-size="13.5" font-weight="700" fill="#f1f5f9">~1,180 μs</text>
+    <rect x="1340" y="15" width="78" height="18" rx="4" fill="#fb7185" fill-opacity="0.10" stroke="#fb7185" stroke-opacity="0.25"/>
+    <text x="1379" y="28" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#fda4af">9.4× slower</text>
+    <rect x="1294" y="38" width="124" height="5" rx="2.5" fill="#fb7185"/>
+    <text x="1418" y="57" text-anchor="end" class="mono" font-size="10.5" fill="#64748b">Cofactor-4 Ed448 Schnorr</text>
+
+    <text x="1566" y="28" text-anchor="end" class="mono" font-size="13.5" font-weight="700" fill="#f1f5f9">~4,500+ μs</text>
+    <rect x="1572" y="15" width="84" height="18" rx="4" fill="#fb7185" fill-opacity="0.10" stroke="#fb7185" stroke-opacity="0.25"/>
+    <text x="1614" y="28" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#fda4af">4.6×+ slower</text>
+    <rect x="1532" y="38" width="124" height="5" rx="2.5" fill="#fb7185"/>
+    <text x="1656" y="57" text-anchor="end" class="mono" font-size="10.5" fill="#64748b">FROST R1: ~1,080 μs (post-DKG)</text>
+  </g>
+
+  <!-- Row 6: schnorr448.zig v0.1.0 Baseline -->
+  <g transform="translate(0, 614)">
+    <rect x="45" y="0" width="1630" height="69" fill="#94a3b8" fill-opacity="0.035"/>
+    <rect x="64" y="15" width="34" height="19" rx="5" fill="#f7a41d" fill-opacity="0.12" stroke="#f7a41d" stroke-opacity="0.28"/>
+    <text x="81" y="28" text-anchor="middle" class="sans" font-size="10.5" font-weight="700" fill="#fbbf24" fill-opacity="0.8">Zig</text>
+    <text x="106" y="29" class="sans" font-size="13.5" font-weight="700" fill="#cbd5e1">schnorr448.zig v0.1.0 (Prior Baseline)</text>
+    <text x="64" y="50" class="sans" font-size="11.5" fill="#64748b">decaf448.zig af7a0c5 baseline arithmetic (before 2-lane SIMD &amp; Comb/window tables)</text>
+
+    <text x="608" y="28" text-anchor="end" class="mono" font-size="13.5" font-weight="700" fill="#94a3b8">532.3 μs</text>
+    <rect x="614" y="15" width="84" height="18" rx="4" fill="#fb7185" fill-opacity="0.10" stroke="#fb7185" stroke-opacity="0.25"/>
+    <text x="656" y="28" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#fda4af">15.5× slower</text>
+    <rect x="574" y="38" width="122" height="5" rx="2.5" fill="#64748b"/>
+    <text x="698" y="57" text-anchor="end" class="mono" font-size="10.5" fill="#64748b">22.2 μs decode</text>
+
+    <text x="854" y="28" text-anchor="end" class="mono" font-size="13.5" font-weight="700" fill="#94a3b8">552.8 μs</text>
+    <rect x="860" y="15" width="78" height="18" rx="4" fill="#fb7185" fill-opacity="0.10" stroke="#fb7185" stroke-opacity="0.25"/>
+    <text x="899" y="28" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#fda4af">5.8× slower</text>
+    <rect x="814" y="38" width="112" height="5" rx="2.5" fill="#64748b"/>
+    <text x="938" y="57" text-anchor="end" class="mono" font-size="10.5" fill="#64748b">Wire ECDH</text>
+
+    <text x="1088" y="28" text-anchor="end" class="mono" font-size="13.5" font-weight="700" fill="#94a3b8">1,086.7 μs</text>
+    <rect x="1094" y="15" width="84" height="18" rx="4" fill="#fb7185" fill-opacity="0.10" stroke="#fb7185" stroke-opacity="0.25"/>
+    <text x="1136" y="28" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#fda4af">15.4× slower</text>
+    <rect x="1054" y="38" width="123" height="5" rx="2.5" fill="#64748b"/>
+    <text x="1178" y="57" text-anchor="end" class="mono" font-size="10.5" fill="#64748b">Hedged Schnorr</text>
+
+    <text x="1334" y="28" text-anchor="end" class="mono" font-size="13.5" font-weight="700" fill="#94a3b8">1,087.7 μs</text>
+    <rect x="1340" y="15" width="78" height="18" rx="4" fill="#fb7185" fill-opacity="0.10" stroke="#fb7185" stroke-opacity="0.25"/>
+    <text x="1379" y="28" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#fda4af">8.7× slower</text>
+    <rect x="1294" y="38" width="114" height="5" rx="2.5" fill="#64748b"/>
+    <text x="1418" y="57" text-anchor="end" class="mono" font-size="10.5" fill="#64748b">Strict canonical</text>
+
+    <text x="1566" y="28" text-anchor="end" class="mono" font-size="13.5" font-weight="700" fill="#94a3b8">10,585.0 μs</text>
+    <rect x="1572" y="15" width="84" height="18" rx="4" fill="#fb7185" fill-opacity="0.10" stroke="#fb7185" stroke-opacity="0.25"/>
+    <text x="1614" y="28" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#fda4af">10.8× slower</text>
+    <rect x="1532" y="38" width="124" height="5" rx="2.5" fill="#64748b"/>
+    <text x="1656" y="57" text-anchor="end" class="mono" font-size="10.5" fill="#64748b">R1: 1,133.8 μs</text>
+  </g>
+
+  <!-- PANEL 2: 6-Way Primitive Harness -->
+  <g transform="translate(44, 704)">
+    <rect x="0" y="0" width="864" height="442" rx="14" fill="#111827" fill-opacity="0.90" stroke="#94a3b8" stroke-opacity="0.25"/>
+    <rect x="0" y="0" width="864" height="46" rx="14" fill="#1e293b" fill-opacity="0.52"/>
+    <line x1="0" y1="46" x2="864" y2="46" stroke="#94a3b8" stroke-opacity="0.16"/>
+
+    <rect x="20" y="12" width="22" height="22" rx="6" fill="#f7a41d" fill-opacity="0.18" stroke="#f7a41d" stroke-opacity="0.42"/>
+    <text x="31" y="27" text-anchor="middle" class="sans" font-size="12" font-weight="800" fill="#fbbf24">2</text>
+    <text x="52" y="28" class="sans" font-size="15" font-weight="700" fill="#f8fafc">6-Way RFC 9496 Primitive Harness (56B C ABI)</text>
+    <text x="844" y="27" text-anchor="end" class="sans" font-size="12" fill="#94a3b8">Same-process <tspan class="mono">decaf448-bench-compare</tspan> medians</text>
+
+    <!-- Header -->
+    <rect x="1" y="46" width="862" height="36" fill="#0f172a" fill-opacity="0.75"/>
+    <line x1="0" y1="82" x2="864" y2="82" stroke="#94a3b8" stroke-opacity="0.24"/>
+    <text x="18" y="68" class="sans" font-size="10.5" font-weight="700" letter-spacing="0.5" fill="#94a3b8">OPERATION</text>
+    <text x="366" y="68" text-anchor="end" class="sans" font-size="10.5" font-weight="700" letter-spacing="0.5" fill="#fbbf24">DECAF448.ZIG</text>
+    <text x="456" y="68" text-anchor="end" class="sans" font-size="10.5" font-weight="700" letter-spacing="0.5" fill="#94a3b8">GIG</text>
+    <text x="556" y="68" text-anchor="end" class="sans" font-size="10.5" font-weight="700" letter-spacing="0.5" fill="#94a3b8">LIBDECAF (C)</text>
+    <text x="656" y="68" text-anchor="end" class="sans" font-size="10.5" font-weight="700" letter-spacing="0.5" fill="#94a3b8">GOLDILOCKS</text>
+    <text x="756" y="68" text-anchor="end" class="sans" font-size="10.5" font-weight="700" letter-spacing="0.5" fill="#94a3b8">GOLDILOCKS+</text>
+    <text x="846" y="68" text-anchor="end" class="sans" font-size="10.5" font-weight="700" letter-spacing="0.5" fill="#94a3b8">CX448</text>
+
+    <rect x="272" y="82" width="106" height="359" fill="#f7a41d" fill-opacity="0.06"/>
+
+    <!-- 7 Primitive Rows -->
+    <g class="mono" font-size="12">
+      <g transform="translate(0, 82)">
+        <line x1="0" y1="51" x2="864" y2="51" stroke="#94a3b8" stroke-opacity="0.14"/>
+        <text x="18" y="30" fill="#f1f5f9" font-weight="600">scalar_mul <tspan fill="#64748b" font-weight="400">(mod ℓ)</tspan></text>
+        <text x="366" y="30" text-anchor="end" fill="#fbbf24" font-weight="700">188.7 ns</text>
+        <text x="456" y="30" text-anchor="end" fill="#34d399" font-weight="700">163.0 ns</text>
+        <text x="556" y="30" text-anchor="end" fill="#cbd5e1">975.2 ns</text>
+        <text x="656" y="30" text-anchor="end" fill="#cbd5e1">324.8 ns</text>
+        <text x="756" y="30" text-anchor="end" fill="#cbd5e1">641.3 ns</text>
+        <text x="846" y="30" text-anchor="end" fill="#fda4af">6.88 μs</text>
+      </g>
+      <g transform="translate(0, 133)">
+        <line x1="0" y1="51" x2="864" y2="51" stroke="#94a3b8" stroke-opacity="0.14"/>
+        <text x="18" y="30" fill="#f1f5f9" font-weight="600">scalar_reduce_wide <tspan fill="#64748b" font-weight="400">(112B)</tspan></text>
+        <text x="366" y="30" text-anchor="end" fill="#fbbf24" font-weight="700">115.9 ns</text>
+        <text x="456" y="30" text-anchor="end" fill="#34d399" font-weight="700">96.1 ns</text>
+        <text x="556" y="30" text-anchor="end" fill="#cbd5e1">521.1 ns</text>
+        <text x="656" y="30" text-anchor="end" fill="#cbd5e1">435.0 ns</text>
+        <text x="756" y="30" text-anchor="end" fill="#cbd5e1">1.26 μs</text>
+        <text x="846" y="30" text-anchor="end" fill="#fda4af">13.73 μs</text>
+      </g>
+      <g transform="translate(0, 184)">
+        <line x1="0" y1="51" x2="864" y2="51" stroke="#94a3b8" stroke-opacity="0.14"/>
+        <text x="18" y="30" fill="#f1f5f9" font-weight="600">element_decode <tspan fill="#64748b" font-weight="400">(56B)</tspan></text>
+        <text x="366" y="30" text-anchor="end" fill="#fbbf24" font-weight="700">8.12 μs</text>
+        <text x="456" y="30" text-anchor="end" fill="#cbd5e1">15.59 μs</text>
+        <text x="556" y="30" text-anchor="end" fill="#34d399" font-weight="700">6.62 μs</text>
+        <text x="656" y="30" text-anchor="end" fill="#cbd5e1">8.42 μs</text>
+        <text x="756" y="30" text-anchor="end" fill="#fda4af">29.86 μs</text>
+        <text x="846" y="30" text-anchor="end" fill="#fda4af">24.72 μs</text>
+      </g>
+      <g transform="translate(0, 235)">
+        <line x1="0" y1="51" x2="864" y2="51" stroke="#94a3b8" stroke-opacity="0.14"/>
+        <text x="18" y="30" fill="#f1f5f9" font-weight="600">element_add <tspan fill="#64748b" font-weight="400">(dec+add+enc)</tspan></text>
+        <text x="366" y="30" text-anchor="end" fill="#fbbf24" font-weight="700">24.89 μs</text>
+        <text x="456" y="30" text-anchor="end" fill="#cbd5e1">47.68 μs</text>
+        <text x="556" y="30" text-anchor="end" fill="#34d399" font-weight="700">19.55 μs</text>
+        <text x="656" y="30" text-anchor="end" fill="#cbd5e1">25.67 μs</text>
+        <text x="756" y="30" text-anchor="end" fill="#fda4af">91.02 μs</text>
+        <text x="846" y="30" text-anchor="end" fill="#fda4af">74.00 μs</text>
+      </g>
+      <g transform="translate(0, 286)">
+        <line x1="0" y1="51" x2="864" y2="51" stroke="#94a3b8" stroke-opacity="0.14"/>
+        <text x="18" y="30" fill="#f1f5f9" font-weight="600">scalarmul_base <tspan fill="#64748b" font-weight="400">(keygen)</tspan></text>
+        <text x="366" y="30" text-anchor="end" fill="#fbbf24" font-weight="700">35.03 μs</text>
+        <text x="456" y="30" text-anchor="end" fill="#cbd5e1">85.34 μs</text>
+        <text x="556" y="30" text-anchor="end" fill="#34d399" font-weight="700">23.71 μs</text>
+        <text x="656" y="30" text-anchor="end" fill="#cbd5e1">238.66 μs</text>
+        <text x="756" y="30" text-anchor="end" fill="#fda4af">593.97 μs</text>
+        <text x="846" y="30" text-anchor="end" fill="#fda4af">526.61 μs</text>
+      </g>
+      <g transform="translate(0, 337)">
+        <line x1="0" y1="51" x2="864" y2="51" stroke="#94a3b8" stroke-opacity="0.14"/>
+        <text x="18" y="30" fill="#f1f5f9" font-weight="600">scalarmul_var <tspan fill="#64748b" font-weight="400">(ECDH)</tspan></text>
+        <text x="366" y="30" text-anchor="end" fill="#fbbf24" font-weight="700">98.22 μs</text>
+        <text x="456" y="30" text-anchor="end" fill="#cbd5e1">233.43 μs</text>
+        <text x="556" y="30" text-anchor="end" fill="#34d399" font-weight="700">80.20 μs</text>
+        <text x="656" y="30" text-anchor="end" fill="#cbd5e1">244.75 μs</text>
+        <text x="756" y="30" text-anchor="end" fill="#fda4af">623.84 μs</text>
+        <text x="846" y="30" text-anchor="end" fill="#fda4af">547.30 μs</text>
+      </g>
+      <g transform="translate(0, 388)">
+        <text x="18" y="30" fill="#f1f5f9" font-weight="600">pubkey_tweak_add <tspan fill="#64748b" font-weight="400">(56B)</tspan></text>
+        <text x="366" y="30" text-anchor="end" fill="#fbbf24" font-weight="700">44.24 μs</text>
+        <text x="456" y="30" text-anchor="end" fill="#cbd5e1">102.16 μs</text>
+        <text x="556" y="30" text-anchor="end" fill="#34d399" font-weight="700">30.28 μs</text>
+        <text x="656" y="30" text-anchor="end" fill="#cbd5e1">246.65 μs</text>
+        <text x="756" y="30" text-anchor="end" fill="#fda4af">623.42 μs</text>
+        <text x="846" y="30" text-anchor="end" fill="#fda4af">549.97 μs</text>
+      </g>
+    </g>
+  </g>
+
+  <!-- PANEL 3: Capability Matrix -->
+  <g transform="translate(926, 704)">
+    <rect x="0" y="0" width="750" height="442" rx="14" fill="#111827" fill-opacity="0.90" stroke="#94a3b8" stroke-opacity="0.25"/>
+    <rect x="0" y="0" width="750" height="46" rx="14" fill="#1e293b" fill-opacity="0.52"/>
+    <line x1="0" y1="46" x2="750" y2="46" stroke="#94a3b8" stroke-opacity="0.16"/>
+
+    <rect x="20" y="12" width="22" height="22" rx="6" fill="#f7a41d" fill-opacity="0.18" stroke="#f7a41d" stroke-opacity="0.42"/>
+    <text x="31" y="27" text-anchor="middle" class="sans" font-size="12" font-weight="800" fill="#fbbf24">3</text>
+    <text x="52" y="28" class="sans" font-size="15" font-weight="700" fill="#f8fafc">Protocol &amp; Security Capability Matrix</text>
+    <text x="730" y="27" text-anchor="end" class="sans" font-size="12" fill="#94a3b8">Prime-order RFC 9496 vs. cofactor-4 Ed448</text>
+
+    <!-- Header -->
+    <rect x="1" y="46" width="748" height="36" fill="#0f172a" fill-opacity="0.75"/>
+    <line x1="0" y1="82" x2="750" y2="82" stroke="#94a3b8" stroke-opacity="0.24"/>
+    <text x="18" y="68" class="sans" font-size="10.5" font-weight="700" letter-spacing="0.5" fill="#94a3b8">LIBRARY</text>
+    <text x="256" y="68" text-anchor="middle" class="sans" font-size="10.5" font-weight="700" letter-spacing="0.5" fill="#94a3b8">DECAF448 SCHNORR</text>
+    <text x="382" y="68" text-anchor="middle" class="sans" font-size="10.5" font-weight="700" letter-spacing="0.5" fill="#94a3b8">BIP-32 TWEAKS</text>
+    <text x="524" y="68" text-anchor="middle" class="sans" font-size="10.5" font-weight="700" letter-spacing="0.5" fill="#94a3b8">MULTI-PARTY SCHNORR</text>
+    <text x="676" y="68" text-anchor="middle" class="sans" font-size="10.5" font-weight="700" letter-spacing="0.5" fill="#94a3b8">CT &amp; RUNTIME</text>
+
+    <!-- Row 1: schnorr448.zig -->
+    <g transform="translate(0, 82)">
+      <rect x="1" y="0" width="748" height="60" fill="url(#heroRowGrad)"/>
+      <rect x="1" y="0" width="4" height="60" fill="#f7a41d"/>
+      <line x1="0" y1="60" x2="750" y2="60" stroke="#f7a41d" stroke-opacity="0.34"/>
+      <text x="18" y="25" class="sans" font-size="12.5" font-weight="700" fill="#fbbf24">schnorr448.zig v0.2</text>
+      <text x="18" y="42" class="sans" font-size="10.5" fill="#94a3b8">Zig + C + 7 lang FFI</text>
+      <rect x="208" y="19" width="96" height="22" rx="11" fill="#10b981" fill-opacity="0.15" stroke="#34d399" stroke-opacity="0.38"/>
+      <text x="256" y="34" text-anchor="middle" class="sans" font-size="11" font-weight="700" fill="#34d399">✓ 56B / 112B</text>
+      <rect x="334" y="19" width="96" height="22" rx="11" fill="#10b981" fill-opacity="0.15" stroke="#34d399" stroke-opacity="0.38"/>
+      <text x="382" y="34" text-anchor="middle" class="sans" font-size="11" font-weight="700" fill="#34d399">✓ xprv / xpub</text>
+      <rect x="456" y="19" width="136" height="22" rx="11" fill="#10b981" fill-opacity="0.15" stroke="#34d399" stroke-opacity="0.38"/>
+      <text x="524" y="34" text-anchor="middle" class="sans" font-size="11" font-weight="700" fill="#34d399">✓ BIP-0327 MuSig2*</text>
+      <rect x="618" y="19" width="116" height="22" rx="11" fill="#38bdf8" fill-opacity="0.12" stroke="#38bdf8" stroke-opacity="0.3"/>
+      <text x="676" y="34" text-anchor="middle" class="sans" font-size="10.5" font-weight="600" fill="#7dd3fc">0-libc • QEMU CT</text>
+    </g>
+
+    <!-- Row 2: libdecaf -->
+    <g transform="translate(0, 142)">
+      <line x1="0" y1="60" x2="750" y2="60" stroke="#94a3b8" stroke-opacity="0.14"/>
+      <text x="18" y="25" class="sans" font-size="12.5" font-weight="600" fill="#f1f5f9">libdecaf</text>
+      <text x="18" y="42" class="sans" font-size="10.5" fill="#64748b">C (Ed448 EdDSA)</text>
+      <text x="256" y="34" text-anchor="middle" class="sans" font-size="11" fill="#64748b">No (Ed448)</text>
+      <text x="382" y="34" text-anchor="middle" class="sans" font-size="11" fill="#64748b">No</text>
+      <text x="524" y="34" text-anchor="middle" class="sans" font-size="11" fill="#64748b">None</text>
+      <rect x="650" y="19" width="52" height="22" rx="11" fill="#38bdf8" fill-opacity="0.12" stroke="#38bdf8" stroke-opacity="0.3"/>
+      <text x="676" y="34" text-anchor="middle" class="sans" font-size="10.5" font-weight="600" fill="#7dd3fc">CT C</text>
+    </g>
+
+    <!-- Row 3: crrl -->
+    <g transform="translate(0, 202)">
+      <line x1="0" y1="60" x2="750" y2="60" stroke="#94a3b8" stroke-opacity="0.14"/>
+      <text x="18" y="25" class="sans" font-size="12.5" font-weight="600" fill="#f1f5f9">crrl v0.9.0</text>
+      <text x="18" y="42" class="sans" font-size="10.5" fill="#64748b">Rust (Decaf448 + Ed448)</text>
+      <text x="256" y="34" text-anchor="middle" class="sans" font-size="11" fill="#64748b">No (Ed448)</text>
+      <text x="382" y="34" text-anchor="middle" class="sans" font-size="11" fill="#64748b">No</text>
+      <rect x="458" y="19" width="132" height="22" rx="11" fill="#a78bfa" fill-opacity="0.12" stroke="#a78bfa" stroke-opacity="0.3"/>
+      <text x="524" y="34" text-anchor="middle" class="sans" font-size="10.5" font-weight="600" fill="#c4b5fd">FROST(Ed448) • DKG</text>
+      <rect x="636" y="19" width="80" height="22" rx="11" fill="#38bdf8" fill-opacity="0.12" stroke="#38bdf8" stroke-opacity="0.3"/>
+      <text x="676" y="34" text-anchor="middle" class="sans" font-size="10.5" font-weight="600" fill="#7dd3fc">CT no_std</text>
+    </g>
+
+    <!-- Row 4: frost-ed448 -->
+    <g transform="translate(0, 262)">
+      <line x1="0" y1="60" x2="750" y2="60" stroke="#94a3b8" stroke-opacity="0.14"/>
+      <text x="18" y="25" class="sans" font-size="12.5" font-weight="600" fill="#f1f5f9">frost-ed448 v3.0</text>
+      <text x="18" y="42" class="sans" font-size="10.5" fill="#64748b">Rust (Zcash Foundation)</text>
+      <text x="256" y="34" text-anchor="middle" class="sans" font-size="11" fill="#64748b">No (Ed448)</text>
+      <text x="382" y="34" text-anchor="middle" class="sans" font-size="11" fill="#64748b">No</text>
+      <rect x="458" y="19" width="132" height="22" rx="11" fill="#a78bfa" fill-opacity="0.12" stroke="#a78bfa" stroke-opacity="0.3"/>
+      <text x="524" y="34" text-anchor="middle" class="sans" font-size="10.5" font-weight="600" fill="#c4b5fd">FROST(Ed448) • DKG</text>
+      <rect x="626" y="19" width="100" height="22" rx="11" fill="#38bdf8" fill-opacity="0.12" stroke="#38bdf8" stroke-opacity="0.3"/>
+      <text x="676" y="34" text-anchor="middle" class="sans" font-size="10.5" font-weight="600" fill="#7dd3fc">no_std + alloc</text>
+    </g>
+
+    <!-- Row 5: goldilocks+ / cx448 / curve448 -->
+    <g transform="translate(0, 322)">
+      <line x1="0" y1="60" x2="750" y2="60" stroke="#94a3b8" stroke-opacity="0.14"/>
+      <text x="18" y="25" class="sans" font-size="12" font-weight="600" fill="#f1f5f9">goldilocks+ / cx448 / curve448</text>
+      <text x="18" y="42" class="sans" font-size="10.5" fill="#64748b">Rust Ed448 crates</text>
+      <text x="256" y="34" text-anchor="middle" class="sans" font-size="11" fill="#64748b">No (Ed448)</text>
+      <text x="382" y="34" text-anchor="middle" class="sans" font-size="11" fill="#64748b">No</text>
+      <text x="524" y="34" text-anchor="middle" class="sans" font-size="11" fill="#64748b">None</text>
+      <rect x="630" y="19" width="92" height="22" rx="11" fill="#38bdf8" fill-opacity="0.12" stroke="#38bdf8" stroke-opacity="0.3"/>
+      <text x="676" y="34" text-anchor="middle" class="sans" font-size="10.5" font-weight="600" fill="#7dd3fc">no_std / Rust</text>
+    </g>
+
+    <!-- Row 6: @noble/curves -->
+    <g transform="translate(0, 382)">
+      <text x="18" y="25" class="sans" font-size="12.5" font-weight="600" fill="#f1f5f9">@noble/curves v1.x</text>
+      <text x="18" y="42" class="sans" font-size="10.5" fill="#64748b">JS / TypeScript</text>
+      <text x="256" y="34" text-anchor="middle" class="sans" font-size="11" fill="#64748b">No (Ed448)</text>
+      <text x="382" y="34" text-anchor="middle" class="sans" font-size="11" fill="#64748b">No</text>
+      <text x="524" y="34" text-anchor="middle" class="sans" font-size="11" fill="#64748b">None on 448</text>
+      <rect x="616" y="19" width="120" height="22" rx="11" fill="#fb7185" fill-opacity="0.10" stroke="#fb7185" stroke-opacity="0.25"/>
+      <text x="676" y="34" text-anchor="middle" class="sans" font-size="10.5" font-weight="600" fill="#fda4af">JS BigInt (non-CT)</text>
+    </g>
+  </g>
+
+  <!-- Footer -->
+  <text x="48" y="1174" class="sans" font-size="11.5" fill="#64748b">
+    <tspan font-weight="600" fill="#94a3b8">Additional v0.2.0 Medians:</tspan>
+    <tspan class="mono"> bip32.masterFromSeed 567 ns • deriveChildSecret 35.8 μs • keyAgg 106.5 μs • partialSign 302.1 μs • detSign 526.3 μs • 3-of-3 1,583.4 μs</tspan>
+  </text>
+  <text x="1672" y="1174" text-anchor="end" class="sans" font-size="11.5" fill="#64748b">
+    Source: <tspan class="mono">bench/README.md</tspan> &amp; <tspan class="mono">deps/decaf448.zig/bench/README.md</tspan>
+  </text>
+</svg>

@@ -1,0 +1,236 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1200" viewBox="0 0 1080 1200" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="0" y2="1200" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#080c15"/>
+      <stop offset="100%" stop-color="#0d1322"/>
+    </linearGradient>
+    <radialGradient id="glowTopLeft" cx="18%" cy="6%" r="58%">
+      <stop offset="0%" stop-color="#f7a41d" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#f7a41d" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowBottomRight" cx="88%" cy="88%" r="52%">
+      <stop offset="0%" stop-color="#10b981" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#10b981" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="heroCardGrad" x1="48" y1="0" x2="1032" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f7a41d" stop-opacity="0.18"/>
+      <stop offset="55%" stop-color="#f7a41d" stop-opacity="0.07"/>
+      <stop offset="100%" stop-color="#10b981" stop-opacity="0.11"/>
+    </linearGradient>
+    <linearGradient id="zigBar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#fbbf24"/>
+    </linearGradient>
+    <linearGradient id="cBar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0ea5e9"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+    <linearGradient id="rustMidBar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#64748b"/>
+      <stop offset="100%" stop-color="#94a3b8"/>
+    </linearGradient>
+    <linearGradient id="rustSlowBar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#e11d48"/>
+      <stop offset="100%" stop-color="#fb7185"/>
+    </linearGradient>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif; }
+      .mono { font-family: "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace; font-variant-numeric: tabular-nums; }
+    </style>
+  </defs>
+
+  <!-- Canvas Background -->
+  <rect width="1080" height="1200" fill="url(#bgGrad)"/>
+  <rect width="1080" height="1200" fill="url(#glowTopLeft)"/>
+  <rect width="1080" height="1200" fill="url(#glowBottomRight)"/>
+
+  <!-- Eyebrow Pill -->
+  <rect x="52" y="46" width="424" height="36" rx="18" fill="#f7a41d" fill-opacity="0.14" stroke="#f7a41d" stroke-opacity="0.40"/>
+  <circle cx="74" cy="64" r="5" fill="#fbbf24"/>
+  <text x="90" y="70" class="sans" font-size="15" font-weight="800" letter-spacing="0.9" fill="#fbbf24">224-BIT HIGH-SECURITY CRYPTOGRAPHY</text>
+
+  <!-- Big Headline -->
+  <text x="52" y="138" class="sans" font-size="50" font-weight="800" letter-spacing="-1.2" fill="#ffffff">
+    <tspan fill="#fbbf24">schnorr448.zig</tspan> Speed Test
+  </text>
+  <text x="52" y="180" class="sans" font-size="22" font-weight="500" fill="#94a3b8">
+    Up to <tspan font-weight="800" fill="#34d399">15× faster</tspan> than Rust Curve448 libraries — near C speed, with MuSig2
+  </text>
+
+  <!-- 3 Big Hero Takeaway Tiles -->
+  <g transform="translate(52, 212)">
+    <!-- Tile 1 -->
+    <rect x="0" y="0" width="312" height="124" rx="18" fill="#131c2e" stroke="#f7a41d" stroke-opacity="0.50" stroke-width="1.5"/>
+    <text x="24" y="36" class="sans" font-size="14" font-weight="700" letter-spacing="0.8" fill="#94a3b8">SIGNATURES PER SEC</text>
+    <text x="24" y="82" class="mono" font-size="38" font-weight="800" fill="#fbbf24">14,217/s</text>
+    <text x="24" y="107" class="sans" font-size="15" font-weight="600" fill="#34d399">70 μs per signature</text>
+
+    <!-- Tile 2 -->
+    <rect x="332" y="0" width="312" height="124" rx="18" fill="#131c2e" stroke="#94a3b8" stroke-opacity="0.26" stroke-width="1.5"/>
+    <text x="356" y="36" class="sans" font-size="14" font-weight="700" letter-spacing="0.8" fill="#94a3b8">VS. RUST LIBRARIES</text>
+    <text x="356" y="82" class="mono" font-size="38" font-weight="800" fill="#ffffff">6.8×–15.5×</text>
+    <text x="356" y="107" class="sans" font-size="15" font-weight="600" fill="#34d399">Faster single-sig signing</text>
+
+    <!-- Tile 3 -->
+    <rect x="664" y="0" width="312" height="124" rx="18" fill="#131c2e" stroke="#94a3b8" stroke-opacity="0.26" stroke-width="1.5"/>
+    <text x="688" y="36" class="sans" font-size="14" font-weight="700" letter-spacing="0.8" fill="#94a3b8">2-OF-2 MULTI-SIG</text>
+    <text x="688" y="82" class="mono" font-size="38" font-weight="800" fill="#ffffff">0.98 ms</text>
+    <text x="688" y="107" class="sans" font-size="15" font-weight="600" fill="#34d399">4.6× faster • No DKG setup</text>
+  </g>
+
+  <!-- Main Comparison Card -->
+  <rect x="52" y="364" width="976" height="752" rx="22" fill="#111827" fill-opacity="0.95" stroke="#94a3b8" stroke-opacity="0.28" stroke-width="1.5"/>
+
+  <!-- Table Title Bar -->
+  <rect x="53" y="365" width="974" height="66" rx="21" fill="#1e293b" fill-opacity="0.55"/>
+  <line x1="52" y1="431" x2="1028" y2="431" stroke="#94a3b8" stroke-opacity="0.20"/>
+  <text x="80" y="406" class="sans" font-size="21" font-weight="800" fill="#f8fafc">Time to Sign &amp; Verify (Shorter Bar = Faster)</text>
+  <rect x="812" y="382" width="190" height="32" rx="16" fill="#10b981" fill-opacity="0.14" stroke="#34d399" stroke-opacity="0.35"/>
+  <text x="907" y="403" text-anchor="middle" class="sans" font-size="14" font-weight="700" fill="#34d399">Lower is better ↓</text>
+
+  <!-- Column Headers -->
+  <rect x="53" y="431" width="974" height="52" fill="#0f172a" fill-opacity="0.80"/>
+  <line x1="52" y1="483" x2="1028" y2="483" stroke="#94a3b8" stroke-opacity="0.24"/>
+  <text x="80" y="463" class="sans" font-size="14" font-weight="800" letter-spacing="0.8" fill="#94a3b8">LIBRARY</text>
+  <text x="450" y="463" class="sans" font-size="14" font-weight="800" letter-spacing="0.8" fill="#94a3b8">SIGN SPEED (1 MSG)</text>
+  <text x="804" y="463" text-anchor="end" class="sans" font-size="14" font-weight="800" letter-spacing="0.8" fill="#94a3b8">VERIFY</text>
+  <text x="1000" y="463" text-anchor="end" class="sans" font-size="14" font-weight="800" letter-spacing="0.8" fill="#94a3b8">MULTI-SIG</text>
+
+  <!-- ROW 1: schnorr448.zig v0.2 (HERO) -->
+  <g transform="translate(0, 483)">
+    <rect x="53" y="0" width="974" height="128" fill="url(#heroCardGrad)"/>
+    <rect x="53" y="0" width="6" height="128" fill="#f7a41d"/>
+    <line x1="52" y1="128" x2="1028" y2="128" stroke="#f7a41d" stroke-opacity="0.42" stroke-width="1.5"/>
+
+    <!-- Library Info -->
+    <rect x="80" y="24" width="52" height="28" rx="7" fill="#f7a41d" fill-opacity="0.22" stroke="#fbbf24" stroke-opacity="0.5"/>
+    <text x="106" y="43" text-anchor="middle" class="sans" font-size="15" font-weight="800" fill="#fbbf24">Zig</text>
+    <text x="144" y="45" class="sans" font-size="24" font-weight="800" fill="#fbbf24">schnorr448.zig</text>
+    <rect x="332" y="25" width="60" height="26" rx="13" fill="#10b981" fill-opacity="0.20" stroke="#34d399" stroke-opacity="0.45"/>
+    <text x="362" y="43" text-anchor="middle" class="mono" font-size="13" font-weight="800" fill="#34d399">v0.2</text>
+    <text x="80" y="77" class="sans" font-size="16" font-weight="600" fill="#e2e8f0">Pure Zig • Zero assembly • HD Wallets</text>
+    <text x="80" y="102" class="sans" font-size="14" font-weight="500" fill="#94a3b8">Works in Rust, Go, JS, Swift, Kotlin, Python, C</text>
+
+    <!-- Sign Speed + Visual Bar -->
+    <text x="450" y="46" class="mono" font-size="26" font-weight="800" fill="#fbbf24">0.07 ms</text>
+    <rect x="572" y="25" width="92" height="27" rx="7" fill="#10b981" fill-opacity="0.20" stroke="#34d399" stroke-opacity="0.45"/>
+    <text x="618" y="43" text-anchor="middle" class="sans" font-size="13" font-weight="800" fill="#34d399">C-SPEED</text>
+    <rect x="450" y="64" width="230" height="14" rx="7" fill="#94a3b8" fill-opacity="0.16"/>
+    <rect x="450" y="64" width="16" height="14" rx="7" fill="url(#zigBar)"/>
+    <text x="450" y="102" class="mono" font-size="14" font-weight="600" fill="#cbd5e1">70 μs (36 μs cached key)</text>
+
+    <!-- Verify -->
+    <text x="804" y="54" text-anchor="end" class="mono" font-size="25" font-weight="800" fill="#ffffff">0.13 ms</text>
+    <text x="804" y="84" text-anchor="end" class="mono" font-size="14" font-weight="600" fill="#34d399">8,000 / sec</text>
+
+    <!-- Multi-sig -->
+    <rect x="854" y="28" width="146" height="36" rx="10" fill="#10b981" fill-opacity="0.20" stroke="#34d399" stroke-opacity="0.50"/>
+    <text x="927" y="52" text-anchor="middle" class="sans" font-size="17" font-weight="800" fill="#34d399">✓ 0.98 ms</text>
+    <text x="1000" y="88" text-anchor="end" class="sans" font-size="14" font-weight="600" fill="#cbd5e1">Built-in MuSig2</text>
+  </g>
+
+  <!-- ROW 2: C libdecaf -->
+  <g transform="translate(0, 611)">
+    <rect x="53" y="0" width="974" height="122" fill="#ffffff" fill-opacity="0.015"/>
+    <line x1="52" y1="122" x2="1028" y2="122" stroke="#94a3b8" stroke-opacity="0.16"/>
+
+    <rect x="80" y="24" width="44" height="28" rx="7" fill="#38bdf8" fill-opacity="0.16" stroke="#38bdf8" stroke-opacity="0.38"/>
+    <text x="102" y="43" text-anchor="middle" class="sans" font-size="15" font-weight="800" fill="#7dd3fc">C</text>
+    <text x="136" y="45" class="sans" font-size="23" font-weight="700" fill="#f8fafc">libdecaf</text>
+    <text x="80" y="76" class="sans" font-size="16" font-weight="500" fill="#94a3b8">Reference C library (128-bit CPU math)</text>
+    <text x="80" y="100" class="sans" font-size="14" font-weight="500" fill="#64748b">Legacy Ed448 only • No HD wallets</text>
+
+    <text x="450" y="46" class="mono" font-size="24" font-weight="700" fill="#f1f5f9">~0.06 ms</text>
+    <rect x="582" y="25" width="92" height="27" rx="7" fill="#38bdf8" fill-opacity="0.14" stroke="#38bdf8" stroke-opacity="0.35"/>
+    <text x="628" y="43" text-anchor="middle" class="sans" font-size="14" font-weight="700" fill="#7dd3fc">~Same</text>
+    <rect x="450" y="64" width="230" height="14" rx="7" fill="#94a3b8" fill-opacity="0.16"/>
+    <rect x="450" y="64" width="14" height="14" rx="7" fill="url(#cBar)"/>
+    <text x="450" y="100" class="mono" font-size="14" fill="#64748b">~55–70 μs (Ed448)</text>
+
+    <text x="804" y="54" text-anchor="end" class="mono" font-size="24" font-weight="700" fill="#cbd5e1">~0.11 ms</text>
+    <text x="804" y="83" text-anchor="end" class="sans" font-size="14" fill="#64748b">Ed448 only</text>
+
+    <rect x="886" y="34" width="114" height="34" rx="10" fill="#64748b" fill-opacity="0.14" stroke="#64748b" stroke-opacity="0.28"/>
+    <text x="943" y="56" text-anchor="middle" class="sans" font-size="16" font-weight="700" fill="#64748b">✕ None</text>
+  </g>
+
+  <!-- ROW 3: Rust ed448-goldilocks -->
+  <g transform="translate(0, 733)">
+    <line x1="52" y1="122" x2="1028" y2="122" stroke="#94a3b8" stroke-opacity="0.16"/>
+
+    <rect x="80" y="24" width="60" height="28" rx="7" fill="#fb923c" fill-opacity="0.15" stroke="#fb923c" stroke-opacity="0.35"/>
+    <text x="110" y="43" text-anchor="middle" class="sans" font-size="15" font-weight="800" fill="#fdba74">Rust</text>
+    <text x="152" y="45" class="sans" font-size="23" font-weight="700" fill="#f8fafc">ed448-goldilocks</text>
+    <text x="80" y="76" class="sans" font-size="16" font-weight="500" fill="#94a3b8">Popular Rust Curve448 crate (v0.9)</text>
+    <text x="80" y="100" class="sans" font-size="14" font-weight="500" fill="#64748b">Ed448 only • No HD wallets</text>
+
+    <text x="450" y="46" class="mono" font-size="24" font-weight="700" fill="#f1f5f9">0.48 ms</text>
+    <rect x="566" y="25" width="112" height="27" rx="7" fill="#fb7185" fill-opacity="0.13" stroke="#fb7185" stroke-opacity="0.30"/>
+    <text x="622" y="43" text-anchor="middle" class="sans" font-size="14" font-weight="800" fill="#fda4af">6.8× slower</text>
+    <rect x="450" y="64" width="230" height="14" rx="7" fill="#94a3b8" fill-opacity="0.16"/>
+    <rect x="450" y="64" width="100" height="14" rx="7" fill="url(#rustMidBar)"/>
+    <text x="450" y="100" class="mono" font-size="14" fill="#64748b">~475 μs</text>
+
+    <text x="804" y="54" text-anchor="end" class="mono" font-size="24" font-weight="700" fill="#cbd5e1">0.49 ms</text>
+    <text x="804" y="83" text-anchor="end" class="sans" font-size="14" fill="#fda4af">3.9× slower</text>
+
+    <rect x="886" y="34" width="114" height="34" rx="10" fill="#64748b" fill-opacity="0.14" stroke="#64748b" stroke-opacity="0.28"/>
+    <text x="943" y="56" text-anchor="middle" class="sans" font-size="16" font-weight="700" fill="#64748b">✕ None</text>
+  </g>
+
+  <!-- ROW 4: Rust cx448 -->
+  <g transform="translate(0, 855)">
+    <rect x="53" y="0" width="974" height="122" fill="#ffffff" fill-opacity="0.015"/>
+    <line x1="52" y1="122" x2="1028" y2="122" stroke="#94a3b8" stroke-opacity="0.16"/>
+
+    <rect x="80" y="24" width="60" height="28" rx="7" fill="#fb923c" fill-opacity="0.15" stroke="#fb923c" stroke-opacity="0.35"/>
+    <text x="110" y="43" text-anchor="middle" class="sans" font-size="15" font-weight="800" fill="#fdba74">Rust</text>
+    <text x="152" y="45" class="sans" font-size="23" font-weight="700" fill="#f8fafc">cx448</text>
+    <text x="80" y="76" class="sans" font-size="16" font-weight="500" fill="#94a3b8">Pure no_std Rust Curve448 crate</text>
+    <text x="80" y="100" class="sans" font-size="14" font-weight="500" fill="#64748b">Ed448 only • No HD wallets</text>
+
+    <text x="450" y="46" class="mono" font-size="24" font-weight="700" fill="#f1f5f9">1.04 ms</text>
+    <rect x="562" y="25" width="118" height="27" rx="7" fill="#fb7185" fill-opacity="0.15" stroke="#fb7185" stroke-opacity="0.35"/>
+    <text x="621" y="43" text-anchor="middle" class="sans" font-size="14" font-weight="800" fill="#fda4af">14.7× slower</text>
+    <rect x="450" y="64" width="230" height="14" rx="7" fill="#94a3b8" fill-opacity="0.16"/>
+    <rect x="450" y="64" width="218" height="14" rx="7" fill="url(#rustSlowBar)"/>
+    <text x="450" y="100" class="mono" font-size="14" fill="#64748b">~1,035 μs</text>
+
+    <text x="804" y="54" text-anchor="end" class="mono" font-size="24" font-weight="700" fill="#cbd5e1">1.08 ms</text>
+    <text x="804" y="83" text-anchor="end" class="sans" font-size="14" fill="#fda4af">8.6× slower</text>
+
+    <rect x="886" y="34" width="114" height="34" rx="10" fill="#64748b" fill-opacity="0.14" stroke="#64748b" stroke-opacity="0.28"/>
+    <text x="943" y="56" text-anchor="middle" class="sans" font-size="16" font-weight="700" fill="#64748b">✕ None</text>
+  </g>
+
+  <!-- ROW 5: Rust frost-ed448 / goldilocks-plus -->
+  <g transform="translate(0, 977)">
+    <rect x="80" y="24" width="60" height="28" rx="7" fill="#fb923c" fill-opacity="0.15" stroke="#fb923c" stroke-opacity="0.35"/>
+    <text x="110" y="43" text-anchor="middle" class="sans" font-size="15" font-weight="800" fill="#fdba74">Rust</text>
+    <text x="152" y="45" class="sans" font-size="23" font-weight="700" fill="#f8fafc">frost-ed448</text>
+    <text x="80" y="76" class="sans" font-size="16" font-weight="500" fill="#94a3b8">Zcash Foundation multi-party crate</text>
+    <text x="80" y="100" class="sans" font-size="14" font-weight="500" fill="#64748b">Needs complex key ceremony + heap</text>
+
+    <text x="450" y="46" class="mono" font-size="24" font-weight="700" fill="#f1f5f9">1.09 ms</text>
+    <rect x="562" y="25" width="118" height="27" rx="7" fill="#fb7185" fill-opacity="0.15" stroke="#fb7185" stroke-opacity="0.35"/>
+    <text x="621" y="43" text-anchor="middle" class="sans" font-size="14" font-weight="800" fill="#fda4af">15.5× slower</text>
+    <rect x="450" y="64" width="230" height="14" rx="7" fill="#94a3b8" fill-opacity="0.16"/>
+    <rect x="450" y="64" width="230" height="14" rx="7" fill="url(#rustSlowBar)"/>
+    <text x="450" y="100" class="mono" font-size="14" fill="#64748b">~1,090 μs</text>
+
+    <text x="804" y="54" text-anchor="end" class="mono" font-size="24" font-weight="700" fill="#cbd5e1">1.18 ms</text>
+    <text x="804" y="83" text-anchor="end" class="sans" font-size="14" fill="#fda4af">9.4× slower</text>
+
+    <rect x="854" y="28" width="146" height="36" rx="10" fill="#fb7185" fill-opacity="0.13" stroke="#fb7185" stroke-opacity="0.32"/>
+    <text x="927" y="52" text-anchor="middle" class="mono" font-size="17" font-weight="700" fill="#fda4af">4.50+ ms</text>
+    <text x="1000" y="88" text-anchor="end" class="sans" font-size="14" font-weight="600" fill="#fda4af">4.6×+ slower</text>
+  </g>
+
+  <!-- Bottom Plain-English Footer -->
+  <text x="52" y="1160" class="sans" font-size="16" font-weight="600" fill="#94a3b8">
+    Tested on Apple M3 Max • Constant-time (leak-resistant) • Zero memory allocations
+  </text>
+  <text x="1028" y="1160" text-anchor="end" class="mono" font-size="15" font-weight="700" fill="#fbbf24">
+    schnorr448.zig v0.2.0
+  </text>
+</svg>
