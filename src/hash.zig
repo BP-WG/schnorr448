@@ -9,10 +9,10 @@
 //!   64-byte BIP-340 prefix `SHA256(tag) || SHA256(tag)` at `comptime`.
 //! - Scalar expansions take 112 bytes from four counter blocks. For uniform
 //!   input to the reduction alone, the statistical distance is below 2^-452.
-//! - Constant-time 56-byte comparison, selection, and swap helpers route both
-//!   boolean conditions and masks through volatile 32-bit barriers so LLVM
-//!   cannot lower them into secret-dependent branches or memory accesses.
-//! - Every secret stack temporary is wiped via `defer std.crypto.secureZero`.
+//! - Constant-time byte/word primitives and aligned buffer wiping are delegated
+//!   to `decaf448`.
+//! - Every secret stack temporary is wiped via `defer` (`decaf448.wipeAligned`
+//!   / `wipeSha256`).
 
 const std = @import("std");
 const decaf448 = @import("decaf448");
@@ -24,84 +24,10 @@ comptime {
     }
 }
 
-/// Passes a 32-bit value through a `*const volatile u32` load barrier so LLVM
-/// cannot track boolean/value ranges or lower bitwise selection into branches.
-pub inline fn ctBarrierU32(val: u32) u32 {
-    if (@inComptime()) return val;
-    var v: u32 = val;
-    const p: *const volatile u32 = &v;
-    return p.*;
-}
-
-/// Converts `cond` (`0` or `1`) into an opaque `0x00` or `0xFF` byte mask.
-/// Routing both `cond` and the negated mask through `ctBarrierU32` prevents
-/// LLVM from recognizing `{0x00, 0xFF}` as a select over branch/address paths.
-pub inline fn ctMaskU8(cond: u1) u8 {
-    if (@inComptime()) return 0 -% @as(u8, cond);
-    const c: u32 = ctBarrierU32(cond);
-    return @truncate(ctBarrierU32(0 -% c));
-}
-
-/// Constant-time 56-byte equality returning `1` iff `a.* == b.*`, `0` otherwise.
-pub inline fn ctEql56(a: *const [56]u8, b: *const [56]u8) u1 {
-    var diff: u32 = 0;
-    inline for (0..14) |i| {
-        const wa = std.mem.readInt(u32, a[i * 4 ..][0..4], .little);
-        const wb = std.mem.readInt(u32, b[i * 4 ..][0..4], .little);
-        diff |= wa ^ wb;
-    }
-    const non_zero: u32 = (diff | (0 -% diff)) >> 31;
-    return @truncate(ctBarrierU32(non_zero ^ 1));
-}
-
-/// Constant-time unsigned lexicographical (`big-endian` byte order) `<` check
-/// over 56-byte arrays: returns `1` iff `a.* < b.*`, `0` otherwise.
-pub inline fn ctLessThan56(a: *const [56]u8, b: *const [56]u8) u1 {
-    var borrow: u64 = 0;
-    comptime var i: usize = 14;
-    inline while (i > 0) {
-        i -= 1;
-        const wa: u64 = std.mem.readInt(u32, a[i * 4 ..][0..4], .big);
-        const wb: u64 = std.mem.readInt(u32, b[i * 4 ..][0..4], .big);
-        const diff: u64 = wa -% wb -% borrow;
-        borrow = (diff >> 63) & 1;
-    }
-    return @truncate(ctBarrierU32(@truncate(borrow)));
-}
-
-/// Constant-time 56-byte selection: returns `b.*` when `cond == 1`, `a.*` when `0`.
-pub inline fn ctSelect56(a: *const [56]u8, b: *const [56]u8, cond: u1) [56]u8 {
-    const mask = ctMaskU8(cond);
-    var out: [56]u8 = undefined;
-    for (0..56) |i| {
-        out[i] = a[i] ^ ((a[i] ^ b[i]) & mask);
-    }
-    return out;
-}
-
-/// Constant-time in-place conditional swap of two 56-byte buffers when `swap == 1`.
-pub inline fn ctCondSwap56(a: *[56]u8, b: *[56]u8, swap: u1) void {
-    const mask = ctMaskU8(swap);
-    for (0..56) |i| {
-        const diff = (a[i] ^ b[i]) & mask;
-        a[i] ^= diff;
-        b[i] ^= diff;
-    }
-}
-
 /// Securely wipes a `Sha256` state using native word-width volatile stores.
 pub inline fn wipeSha256(h: *Sha256) void {
     if (@inComptime()) return;
     std.crypto.secureZero(usize, std.mem.bytesAsSlice(usize, std.mem.asBytes(h)));
-}
-
-/// Securely wipes a word-aligned byte buffer using native word-width volatile stores.
-pub inline fn wipeAligned(comptime len: usize, buf: *align(@alignOf(usize)) [len]u8) void {
-    comptime {
-        if (len % @sizeOf(usize) != 0) @compileError("wipeAligned length must be a multiple of usize");
-    }
-    if (@inComptime()) return;
-    std.crypto.secureZero(usize, std.mem.bytesAsSlice(usize, buf));
 }
 
 /// Centralized table of all Schnorr, BIP-32, and MuSig2 domain-separation tags.
@@ -174,7 +100,7 @@ fn expandTaggedBlocks(comptime tag: []const u8, chunks: []const []const u8, comp
 /// canonical `decaf448.Scalar`, wiping all hash states and scratch buffers.
 pub fn expandTaggedToScalar(comptime tag: []const u8, chunks: []const []const u8) decaf448.Scalar {
     var buf: [128]u8 align(@alignOf(usize)) = undefined;
-    defer wipeAligned(128, &buf);
+    defer decaf448.wipeAligned(128, &buf);
     expandTaggedBlocks(tag, chunks, 4, &buf);
     return decaf448.Scalar.fromBytesWide(buf[0..112].*);
 }
@@ -197,7 +123,7 @@ pub fn expandTaggedPairToScalars(
     var h: Sha256 = undefined;
     defer wipeSha256(&h);
     var buf: [128]u8 align(@alignOf(usize)) = undefined;
-    defer wipeAligned(128, &buf);
+    defer decaf448.wipeAligned(128, &buf);
 
     inline for (.{ .{ @as(u8, 0), out0 }, .{ @as(u8, 1), out1 } }) |pair| {
         base = prefix;
@@ -215,7 +141,7 @@ pub fn expandTaggedPairToScalars(
 /// (used for hedged nonce masking), wiping all hash states and scratch buffers.
 pub fn expandTagged56(comptime tag: []const u8, chunks: []const []const u8) [56]u8 {
     var buf: [64]u8 align(@alignOf(usize)) = undefined;
-    defer wipeAligned(64, &buf);
+    defer decaf448.wipeAligned(64, &buf);
     expandTaggedBlocks(tag, chunks, 2, &buf);
     return buf[0..56].*;
 }
@@ -232,7 +158,7 @@ pub const HmacState = struct {
     /// Branches only on public `key.len > 64`, never on secret key bytes.
     pub fn init(key: []const u8) HmacState {
         var key_block: [Sha256.block_length]u8 align(@alignOf(usize)) = @splat(0);
-        defer wipeAligned(Sha256.block_length, &key_block);
+        defer decaf448.wipeAligned(Sha256.block_length, &key_block);
         if (key.len > Sha256.block_length) {
             var key_hash = Sha256.init(.{});
             defer wipeSha256(&key_hash);
@@ -243,7 +169,7 @@ pub const HmacState = struct {
         }
 
         var pad: [Sha256.block_length]u8 align(@alignOf(usize)) = undefined;
-        defer wipeAligned(Sha256.block_length, &pad);
+        defer decaf448.wipeAligned(Sha256.block_length, &pad);
 
         for (0..Sha256.block_length) |i| pad[i] = key_block[i] ^ 0x36;
         var inner = Sha256.init(.{});
@@ -263,7 +189,7 @@ pub const HmacState = struct {
         for (chunks) |chunk| inner_hash.update(chunk);
 
         var inner_digest: [Sha256.digest_length]u8 align(@alignOf(usize)) = undefined;
-        defer wipeAligned(Sha256.digest_length, &inner_digest);
+        defer decaf448.wipeAligned(Sha256.digest_length, &inner_digest);
         inner_hash.final(&inner_digest);
 
         var outer_hash = self.outer;
@@ -288,9 +214,9 @@ pub const HmacState = struct {
         var outer_hash: Sha256 = undefined;
         defer wipeSha256(&outer_hash);
         var inner_digest: [Sha256.digest_length]u8 align(@alignOf(usize)) = undefined;
-        defer wipeAligned(Sha256.digest_length, &inner_digest);
+        defer decaf448.wipeAligned(Sha256.digest_length, &inner_digest);
         var buf: [128]u8 align(@alignOf(usize)) = undefined;
-        defer wipeAligned(128, &buf);
+        defer decaf448.wipeAligned(128, &buf);
 
         inline for (0..4) |i| {
             inner_hash = domain_base;
@@ -677,41 +603,7 @@ test "expandTaggedPairToScalars matches separate expandTaggedToScalar calls" {
     }
 }
 
-test "constant-time 56-byte equality, lexicographical order, select, and swap" {
-    var a: [56]u8 = @splat(0x55);
-    var b: [56]u8 = @splat(0x55);
-    try testing.expectEqual(@as(u1, 1), ctEql56(&a, &b));
-    try testing.expectEqual(@as(u1, 0), ctLessThan56(&a, &b));
-    try testing.expectEqual(@as(u1, 0), ctLessThan56(&b, &a));
-
-    // Check every byte position and single-bit boundary (including 0x00 vs 0xFF).
-    for (0..56) |pos| {
-        a = @splat(0x80);
-        b = @splat(0x80);
-        a[pos] = 0x7f;
-        b[pos] = 0x80;
-        // Trailing bytes flip in the opposite direction to test MSB dominance.
-        if (pos + 1 < 56) {
-            a[55] = 0xff;
-            b[55] = 0x00;
-        }
-        try testing.expectEqual(@as(u1, 0), ctEql56(&a, &b));
-        try testing.expectEqual(@as(u1, 1), ctLessThan56(&a, &b));
-        try testing.expectEqual(@as(u1, 0), ctLessThan56(&b, &a));
-
-        try testing.expectEqualSlices(u8, &a, &ctSelect56(&a, &b, 0));
-        try testing.expectEqualSlices(u8, &b, &ctSelect56(&a, &b, 1));
-
-        var x = a;
-        var y = b;
-        ctCondSwap56(&x, &y, 0);
-        try testing.expectEqualSlices(u8, &a, &x);
-        try testing.expectEqualSlices(u8, &b, &y);
-        ctCondSwap56(&x, &y, 1);
-        try testing.expectEqualSlices(u8, &b, &x);
-        try testing.expectEqualSlices(u8, &a, &y);
-    }
-
+test "HmacState matches hmacSha256 and wipes both midstates on zeroize" {
     var state = HmacState.init("secret-hmac-key");
     const mac = state.mac(&.{"msg"});
     try testing.expectEqualSlices(u8, &hmacSha256("secret-hmac-key", &.{"msg"}), &mac);

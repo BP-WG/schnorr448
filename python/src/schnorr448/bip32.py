@@ -6,28 +6,34 @@ import ctypes
 from typing import Any, Iterable, Tuple, Union, overload
 import weakref
 
-from . import _ffi as ffi
-from .error import (
-    InvalidChildIndexError,
-    InvalidSecretKeyError,
-    from_proto_status,
-)
-from .keys import (
+from decaf448 import (
     PUBLIC_KEY_LEN,
     SECRET_KEY_LEN,
     TWEAK_LEN,
+    Decaf448Error,
     PublicKey,
     SecretKey,
     Tweak,
 )
-from .schnorr import Signature, _sign_seckey_raw
+
+from . import _ffi as ffi
+from .error import (
+    InvalidChildIndexError,
+    _ProtoInvalidPublicKeyError,
+    _ProtoInvalidSecretKeyError,
+    from_proto_status,
+)
+from .schnorr import Signature, _sign_seckey_raw, verify as _schnorr_verify
 from .util import (
     BytesLike,
     ct_eq,
     decode_hex,
     fmt_hex_lower,
     fmt_hex_upper,
+    is_valid_decaf,
     require_bytes_like,
+    stage_pubkey,
+    stage_seckey,
     zeroize,
 )
 
@@ -304,21 +310,23 @@ class ExtendedSecretKey:
             raise TypeError(f"expected SecretKey, got {type(seckey).__name__}")
         if not isinstance(chain_code, ChainCode):
             raise TypeError(f"expected ChainCode, got {type(chain_code).__name__}")
-        raw = ffi.schnorr448_xprv_t(
-            seckey=ffi.decaf448_seckey_t.from_buffer_copy(seckey._raw),
-            chain_code=ffi.schnorr448_chaincode_t.from_buffer_copy(chain_code._raw),
-        )
-        return cls(raw)
+        raw_sk = stage_seckey(seckey)
+        try:
+            raw = ffi.schnorr448_xprv_t(
+                seckey=raw_sk,
+                chain_code=ffi.schnorr448_chaincode_t.from_buffer_copy(chain_code._raw),
+            )
+            return cls(raw)
+        finally:
+            zeroize(raw_sk)
 
     @classmethod
     def from_bytes(cls, data: BytesLike) -> ExtendedSecretKey:
         """Parse an 88-byte serialized extended secret key (``seckey[56] || chain_code[32]``)."""
         mv = require_bytes_like(data, EXTENDED_KEY_LEN)
+        if not is_valid_decaf(SecretKey.validate, mv[:SECRET_KEY_LEN]):
+            raise _ProtoInvalidSecretKeyError()
         raw = ffi.schnorr448_xprv_t.from_buffer_copy(mv)
-        rc = ffi.decaf448_seckey_validate(ctypes.byref(raw.seckey))
-        if rc != ffi.DECAF448_OK:
-            zeroize(raw)
-            raise InvalidSecretKeyError()
         return cls(raw)
 
     from_slice = from_bytes
@@ -340,7 +348,7 @@ class ExtendedSecretKey:
 
     def secret_key(self) -> SecretKey:
         """Return an independent ``SecretKey`` for this extended key."""
-        return SecretKey._from_raw_copy(self._raw.seckey)
+        return SecretKey.from_bytes(bytes(self._raw.seckey.bytes))
 
     def secret_key_bytes(self) -> bytes:
         """Return the 56-byte secret key encoding."""
@@ -491,7 +499,7 @@ class ExtendedPublicKey:
         if not isinstance(chain_code, ChainCode):
             raise TypeError(f"expected ChainCode, got {type(chain_code).__name__}")
         raw = ffi.schnorr448_xpub_t(
-            pubkey=ffi.decaf448_pubkey_t.from_buffer_copy(pubkey._raw),
+            pubkey=stage_pubkey(pubkey),
             chain_code=ffi.schnorr448_chaincode_t.from_buffer_copy(chain_code._raw),
         )
         return cls(raw)
@@ -500,7 +508,10 @@ class ExtendedPublicKey:
     def from_bytes(cls, data: BytesLike) -> ExtendedPublicKey:
         """Parse an 88-byte serialized extended public key (``pubkey[56] || chain_code[32]``)."""
         mv = require_bytes_like(data, EXTENDED_KEY_LEN)
-        pk = PublicKey.from_bytes(mv[:PUBLIC_KEY_LEN])
+        try:
+            pk = PublicKey.from_bytes(bytes(mv[:PUBLIC_KEY_LEN]))
+        except Decaf448Error as err:
+            raise _ProtoInvalidPublicKeyError() from err
         cc = ChainCode.from_bytes(mv[PUBLIC_KEY_LEN:])
         return cls.from_parts(pk, cc)
 
@@ -524,7 +535,7 @@ class ExtendedPublicKey:
 
     def public_key(self) -> PublicKey:
         """Return the 56-byte ``PublicKey``."""
-        return PublicKey._from_raw_copy(self._raw.pubkey)
+        return PublicKey.from_bytes(bytes(self._raw.pubkey.bytes))
 
     def public_key_bytes(self) -> bytes:
         """Return the canonical 56-byte public key encoding."""
@@ -552,16 +563,18 @@ class ExtendedPublicKey:
         idx = _coerce_child_index(index)
         out_xpub = ffi.schnorr448_xpub_t()
         out_tweak = ffi.decaf448_tweak_t()
-        rc = ffi.schnorr448_bip32_derive_xpub_tweak(
-            ctypes.byref(out_xpub),
-            ctypes.byref(out_tweak),
-            ctypes.byref(self._raw),
-            idx.to_raw(),
-        )
-        if rc != ffi.SCHNORR448_OK:
+        try:
+            rc = ffi.schnorr448_bip32_derive_xpub_tweak(
+                ctypes.byref(out_xpub),
+                ctypes.byref(out_tweak),
+                ctypes.byref(self._raw),
+                idx.to_raw(),
+            )
+            if rc != ffi.SCHNORR448_OK:
+                raise from_proto_status(rc, key_is_public=True)
+            return ExtendedPublicKey(out_xpub), Tweak.from_bytes(bytes(out_tweak.bytes))
+        finally:
             zeroize(out_tweak)
-            raise from_proto_status(rc, key_is_public=True)
-        return ExtendedPublicKey(out_xpub), Tweak(out_tweak)
 
     def derive_path(self, path: Iterable[ChildIndexLike]) -> ExtendedPublicKey:
         """Iteratively derive a descendant ``ExtendedPublicKey`` along ``path``."""
@@ -583,7 +596,7 @@ class ExtendedPublicKey:
 
     def verify(self, digest: BytesLike, signature: Signature) -> None:
         """Verify a Schnorr ``signature`` over ``digest`` against this extended public key."""
-        self.public_key().verify(digest, signature)
+        _schnorr_verify(self.public_key(), digest, signature)
 
     def __copy__(self) -> ExtendedPublicKey:
         return ExtendedPublicKey._from_raw_copy(self._raw)

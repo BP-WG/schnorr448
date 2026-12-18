@@ -1,8 +1,11 @@
 package org.lnpbp.schnorr448
 
+import io.cyphernet.decaf448.Decaf448Exception
+import io.cyphernet.decaf448.SecretSegment
 import java.lang.foreign.Arena
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout.JAVA_BYTE
+import java.util.Arrays
 
 /** BIP-32 chain code length in bytes (`32`). */
 const val CHAIN_CODE_LEN: Int = SCHNORR448_CHAINCODE_LEN
@@ -29,7 +32,7 @@ class ChainCode internal constructor(internal val rawBytes: ByteArray) : Compara
 
         /** Parses a chain code from a 64-character hexadecimal string. */
         fun fromHex(hex: String): ChainCode =
-            fromBytes(decodeHex(hex, CHAIN_CODE_LEN, wipeOnErr = false))
+            fromBytes(decodeSchnorrHex(hex, CHAIN_CODE_LEN, wipeOnErr = false))
     }
 
     /** Returns a copy of the 32-byte chain code array. */
@@ -153,46 +156,53 @@ typealias Xpub = ExtendedPublicKey
 /**
  * Extended private key (`xprv`: 56-byte [SecretKey] + 32-byte [ChainCode] = 88 bytes).
  *
- * Implements [AutoCloseable] to securely wipe both secret key and chain code bytes via
- * `decaf448_zeroize`, compares in constant time, and redacts [toString].
+ * Stored off-heap in a [SecretSegment] wiped via `decaf448_zeroize` on [close]/[zeroize]
+ * or GC reachability, compared in constant time, and redacted in [toString].
  */
-class ExtendedSecretKey internal constructor(internal val rawBytes: ByteArray) : AutoCloseable {
+class ExtendedSecretKey internal constructor(
+    internal val secret: SecretSegment,
+) : AutoCloseable {
     companion object {
         /**
          * Derives a master extended secret key from [seed] (`seed.size >= 16`).
          * Throws [Schnorr448Exception.InvalidSeed] if [seed] is shorter than [MIN_SEED_LEN].
          */
         fun masterFromSeed(seed: ByteArray): ExtendedSecretKey {
-            Arena.ofConfined().use { arena ->
-                val seedSeg = arena.allocate(maxOf(1L, seed.size.toLong()))
-                if (seed.isNotEmpty()) {
-                    MemorySegment.copy(seed, 0, seedSeg, JAVA_BYTE, 0L, seed.size)
-                }
-                val outSeg = arena.allocate(SCHNORR448_XPRV_LAYOUT)
-                try {
-                    val rc = Schnorr448Ffi.schnorr448_bip32_master_from_seed(
-                        outSeg,
-                        seedSeg,
-                        seed.size.toLong(),
-                    )
-                    if (rc != SCHNORR448_OK) {
-                        throw Schnorr448Exception.fromProtoStatus(rc, keyIsPublic = false)
+            val out = SecretSegment.allocate(SCHNORR448_XPRV_LAYOUT)
+            try {
+                Arena.ofConfined().use { arena ->
+                    val seedSeg = arena.allocate(maxOf(1L, seed.size.toLong()))
+                    if (seed.isNotEmpty()) {
+                        MemorySegment.copy(seed, 0, seedSeg, JAVA_BYTE, 0L, seed.size)
                     }
-                    return ExtendedSecretKey(outSeg.readBytes(EXTENDED_KEY_LEN))
-                } finally {
-                    org.lnpbp.schnorr448.zeroize(seedSeg)
-                    org.lnpbp.schnorr448.zeroize(outSeg)
+                    try {
+                        val rc = out.withSegment({ Schnorr448Exception.InvalidSecretKey() }) { outSeg ->
+                            Schnorr448Ffi.schnorr448_bip32_master_from_seed(outSeg, seedSeg, seed.size.toLong())
+                        }
+                        if (rc != SCHNORR448_OK) {
+                            throw Schnorr448Exception.fromProtoStatus(rc, keyIsPublic = false)
+                        }
+                        return ExtendedSecretKey(out)
+                    } finally {
+                        zeroize(seedSeg)
+                    }
                 }
+            } catch (t: Throwable) {
+                out.close()
+                throw t
             }
         }
 
         /** Combines a validated [SecretKey] and [ChainCode] into an [ExtendedSecretKey]. */
-        fun fromParts(seckey: SecretKey, chainCode: ChainCode): ExtendedSecretKey {
-            val combined = ByteArray(EXTENDED_KEY_LEN)
-            seckey.rawBytes.copyInto(combined, destinationOffset = 0)
-            chainCode.rawBytes.copyInto(combined, destinationOffset = SECRET_KEY_LEN)
-            return ExtendedSecretKey(combined)
-        }
+        fun fromParts(seckey: SecretKey, chainCode: ChainCode): ExtendedSecretKey =
+            seckey.withSegment { skSeg ->
+                val out = SecretSegment.allocate(SCHNORR448_XPRV_LAYOUT)
+                out.withSegment({ Schnorr448Exception.InvalidSecretKey() }) { dst ->
+                    MemorySegment.copy(skSeg, 0L, dst, 0L, SECRET_KEY_LEN.toLong())
+                    MemorySegment.copy(chainCode.rawBytes, 0, dst, JAVA_BYTE, SECRET_KEY_LEN.toLong(), CHAIN_CODE_LEN)
+                }
+                ExtendedSecretKey(out)
+            }
 
         /** Parses an 88-byte serialized extended secret key (`seckey[56] || chain_code[32]`). */
         fun fromBytes(bytes: ByteArray): ExtendedSecretKey {
@@ -200,38 +210,53 @@ class ExtendedSecretKey internal constructor(internal val rawBytes: ByteArray) :
             val skSlice = bytes.copyOfRange(0, SECRET_KEY_LEN)
             val ccSlice = bytes.copyOfRange(SECRET_KEY_LEN, EXTENDED_KEY_LEN)
             try {
-                SecretKey.fromBytes(skSlice).use { sk ->
-                    val cc = ChainCode.fromBytes(ccSlice)
-                    return fromParts(sk, cc)
+                if (!isValidDecaf { SecretKey.validate(skSlice) }) {
+                    throw Schnorr448Exception.InvalidSecretKey()
                 }
+                return ExtendedSecretKey(SecretSegment.copyOf(bytes, SCHNORR448_XPRV_LAYOUT))
             } finally {
-                org.lnpbp.schnorr448.zeroize(skSlice)
-                org.lnpbp.schnorr448.zeroize(ccSlice)
+                zeroize(skSlice)
+                zeroize(ccSlice)
             }
         }
 
         /** Parses an extended secret key from a 176-character hexadecimal string. */
         fun fromHex(hex: String): ExtendedSecretKey {
-            val decoded = decodeHex(hex, EXTENDED_KEY_LEN, wipeOnErr = true)
+            val decoded = decodeSchnorrHex(hex, EXTENDED_KEY_LEN, wipeOnErr = true)
             return try {
                 fromBytes(decoded)
             } finally {
-                org.lnpbp.schnorr448.zeroize(decoded)
+                zeroize(decoded)
             }
         }
     }
 
+    val isClosed: Boolean
+        get() = secret.isClosed
+
+    internal fun <R> withSegment(block: (MemorySegment) -> R): R =
+        secret.withSegment({ Schnorr448Exception.InvalidSecretKey() }, block)
+
     /** Serializes this extended secret key into 88 bytes (`seckey[56] || chain_code[32]`). */
-    fun toBytes(): ByteArray = rawBytes.copyOf()
+    fun toBytes(): ByteArray = secret.toBytes { Schnorr448Exception.InvalidSecretKey() }
 
     /** Returns an independent [SecretKey] copy for this extended key. */
-    fun secretKey(): SecretKey = SecretKey(secretKeyBytes())
+    fun secretKey(): SecretKey {
+        val skRaw = secretKeyBytes()
+        return try {
+            SecretKey.fromBytes(skRaw)
+        } finally {
+            zeroize(skRaw)
+        }
+    }
 
     /** Returns a copy of the raw 56-byte secret key bytes. */
-    fun secretKeyBytes(): ByteArray = rawBytes.copyOfRange(0, SECRET_KEY_LEN)
+    fun secretKeyBytes(): ByteArray = withSegment { seg -> seg.readBytes(SECRET_KEY_LEN, offset = 0L) }
 
     /** Returns the 32-byte [ChainCode]. */
-    fun chainCode(): ChainCode = ChainCode(rawBytes.copyOfRange(SECRET_KEY_LEN, EXTENDED_KEY_LEN))
+    fun chainCode(): ChainCode = withSegment { seg ->
+        ChainCode(seg.readBytes(CHAIN_CODE_LEN, offset = SECRET_KEY_LEN.toLong()))
+    }
 
     /** Derives the standalone [PublicKey] corresponding to this extended secret key. */
     fun publicKey(): PublicKey = toExtendedPublic().publicKey()
@@ -243,21 +268,16 @@ class ExtendedSecretKey internal constructor(internal val rawBytes: ByteArray) :
     fun deriveChild(index: ChildIndex): ExtendedSecretKey = deriveChild(index.toRaw())
 
     /** Derives a hardened or non-hardened child [ExtendedSecretKey] at [rawIndex]. */
-    fun deriveChild(rawIndex: UInt): ExtendedSecretKey {
-        Arena.ofConfined().use { arena ->
-            val parentSeg = arena.stageBytes(SCHNORR448_XPRV_LAYOUT, rawBytes)
-            val outSeg = arena.allocate(SCHNORR448_XPRV_LAYOUT)
-            try {
-                val rc = Schnorr448Ffi.schnorr448_bip32_derive_xprv(outSeg, parentSeg, rawIndex)
-                if (rc != SCHNORR448_OK) {
-                    throw Schnorr448Exception.fromProtoStatus(rc, keyIsPublic = false)
-                }
-                return ExtendedSecretKey(outSeg.readBytes(EXTENDED_KEY_LEN))
-            } finally {
-                org.lnpbp.schnorr448.zeroize(parentSeg)
-                org.lnpbp.schnorr448.zeroize(outSeg)
-            }
+    fun deriveChild(rawIndex: UInt): ExtendedSecretKey = withSegment { parentSeg ->
+        val out = SecretSegment.allocate(SCHNORR448_XPRV_LAYOUT)
+        val rc = out.withSegment({ Schnorr448Exception.InvalidSecretKey() }) { outSeg ->
+            Schnorr448Ffi.schnorr448_bip32_derive_xprv(outSeg, parentSeg, rawIndex)
         }
+        if (rc != SCHNORR448_OK) {
+            out.close()
+            throw Schnorr448Exception.fromProtoStatus(rc, keyIsPublic = false)
+        }
+        ExtendedSecretKey(out)
     }
 
     /** Iteratively derives a descendant [ExtendedSecretKey] along [path] (wiping intermediate keys). */
@@ -292,39 +312,60 @@ class ExtendedSecretKey internal constructor(internal val rawBytes: ByteArray) :
     }
 
     /** Signs a 32-byte [digest] with this extended key's secret key and optional [auxRand]. */
-    fun sign(digest: ByteArray, auxRand: ByteArray? = null): Signature {
-        val skSlice = secretKeyBytes()
-        return try {
-            signSeckeyRaw(skSlice, digest, auxRand)
-        } finally {
-            org.lnpbp.schnorr448.zeroize(skSlice)
-        }
-    }
+    fun sign(digest: ByteArray, auxRand: ByteArray? = null): Signature =
+        withSegment { xprvSeg -> signSeckeySegment(xprvSeg.asSlice(0L, SECRET_KEY_LEN.toLong()), digest, auxRand) }
 
     /** Signs a 32-byte [digest] deterministically (`auxRand = null`). */
     fun signDeterministic(digest: ByteArray): Signature = sign(digest, null)
 
     /** Signs a 32-byte [digest] hedged with [auxRand]. */
-    fun signHedged(digest: ByteArray, auxRand: ByteArray): Signature = sign(digest, auxRand)
+    fun signHedged(digest: ByteArray, auxRand: ByteArray): Signature {
+        requireExactLength(auxRand, AUX_RAND_LEN)
+        return sign(digest, auxRand)
+    }
 
     /** Creates an independent copy of this extended secret key. */
-    fun copy(): ExtendedSecretKey = ExtendedSecretKey(rawBytes.copyOf())
+    fun copy(): ExtendedSecretKey = withSegment { seg ->
+        val out = SecretSegment.allocate(SCHNORR448_XPRV_LAYOUT)
+        out.withSegment({ Schnorr448Exception.InvalidSecretKey() }) { dst ->
+            MemorySegment.copy(seg, 0L, dst, 0L, EXTENDED_KEY_LEN.toLong())
+        }
+        ExtendedSecretKey(out)
+    }
 
     /** Securely wipes all 88 bytes (secret key + chain code) via `decaf448_zeroize`. */
     fun zeroize() {
-        org.lnpbp.schnorr448.zeroize(rawBytes)
+        secret.zeroize()
     }
 
     override fun close() {
         zeroize()
     }
 
-    override fun equals(other: Any?): Boolean =
-        other is ExtendedSecretKey && ctEq(rawBytes, other.rawBytes)
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return !isClosed
+        if (other !is ExtendedSecretKey || isClosed || other.isClosed) return false
+        val a = toBytes()
+        val b = other.toBytes()
+        return try {
+            ctEq(a, b)
+        } finally {
+            zeroize(a)
+            zeroize(b)
+        }
+    }
 
-    override fun hashCode(): Int = rawBytes.contentHashCode()
+    override fun hashCode(): Int {
+        val raw = toBytes()
+        return try {
+            Arrays.hashCode(raw)
+        } finally {
+            zeroize(raw)
+        }
+    }
 
-    override fun toString(): String = "ExtendedSecretKey([REDACTED])"
+    override fun toString(): String =
+        if (isClosed) "ExtendedSecretKey([ZEROIZED])" else "ExtendedSecretKey([REDACTED])"
 }
 
 /**
@@ -333,26 +374,22 @@ class ExtendedSecretKey internal constructor(internal val rawBytes: ByteArray) :
 class ExtendedPublicKey internal constructor(internal val rawBytes: ByteArray) : Comparable<ExtendedPublicKey> {
     companion object {
         /** Derives the extended public key corresponding to [xprv]. */
-        fun fromExtendedSecret(xprv: ExtendedSecretKey): ExtendedPublicKey {
-            Arena.ofConfined().use { arena ->
-                val xprvSeg = arena.stageBytes(SCHNORR448_XPRV_LAYOUT, xprv.rawBytes)
-                val outSeg = arena.allocate(SCHNORR448_XPUB_LAYOUT)
-                try {
+        fun fromExtendedSecret(xprv: ExtendedSecretKey): ExtendedPublicKey =
+            xprv.withSegment { xprvSeg ->
+                Arena.ofConfined().use { arena ->
+                    val outSeg = arena.allocate(SCHNORR448_XPUB_LAYOUT)
                     val rc = Schnorr448Ffi.schnorr448_bip32_xpub_from_xprv(outSeg, xprvSeg)
                     if (rc != SCHNORR448_OK) {
                         throw Schnorr448Exception.fromProtoStatus(rc, keyIsPublic = false)
                     }
-                    return ExtendedPublicKey(outSeg.readBytes(EXTENDED_KEY_LEN))
-                } finally {
-                    zeroize(xprvSeg)
+                    ExtendedPublicKey(outSeg.readBytes(EXTENDED_KEY_LEN))
                 }
             }
-        }
 
         /** Combines a validated [PublicKey] and [ChainCode] into an [ExtendedPublicKey]. */
         fun fromParts(pubkey: PublicKey, chainCode: ChainCode): ExtendedPublicKey {
             val combined = ByteArray(EXTENDED_KEY_LEN)
-            pubkey.rawBytes.copyInto(combined, destinationOffset = 0)
+            pubkey.toBytes().copyInto(combined, destinationOffset = 0)
             chainCode.rawBytes.copyInto(combined, destinationOffset = PUBLIC_KEY_LEN)
             return ExtendedPublicKey(combined)
         }
@@ -360,14 +397,19 @@ class ExtendedPublicKey internal constructor(internal val rawBytes: ByteArray) :
         /** Parses an 88-byte serialized extended public key (`pubkey[56] || chain_code[32]`). */
         fun fromBytes(bytes: ByteArray): ExtendedPublicKey {
             requireExactLength(bytes, EXTENDED_KEY_LEN)
-            val pk = PublicKey.fromBytes(bytes.copyOfRange(0, PUBLIC_KEY_LEN))
+            val pkSlice = bytes.copyOfRange(0, PUBLIC_KEY_LEN)
+            val pk = try {
+                PublicKey.fromBytes(pkSlice)
+            } catch (_: Decaf448Exception) {
+                throw Schnorr448Exception.InvalidPublicKey()
+            }
             val cc = ChainCode.fromBytes(bytes.copyOfRange(PUBLIC_KEY_LEN, EXTENDED_KEY_LEN))
             return fromParts(pk, cc)
         }
 
         /** Parses an extended public key from a 176-character hexadecimal string. */
         fun fromHex(hex: String): ExtendedPublicKey =
-            fromBytes(decodeHex(hex, EXTENDED_KEY_LEN, wipeOnErr = false))
+            fromBytes(decodeSchnorrHex(hex, EXTENDED_KEY_LEN, wipeOnErr = false))
     }
 
     /** Serializes this extended public key into 88 bytes (`pubkey[56] || chain_code[32]`). */
@@ -380,7 +422,7 @@ class ExtendedPublicKey internal constructor(internal val rawBytes: ByteArray) :
     fun toHexUpper(): String = encodeHexUpper(rawBytes)
 
     /** Returns the 56-byte [PublicKey]. */
-    fun publicKey(): PublicKey = PublicKey(publicKeyBytes())
+    fun publicKey(): PublicKey = PublicKey.fromBytes(publicKeyBytes())
 
     /** Returns a copy of the canonical 56-byte public key bytes. */
     fun publicKeyBytes(): ByteArray = rawBytes.copyOfRange(0, PUBLIC_KEY_LEN)
@@ -424,8 +466,13 @@ class ExtendedPublicKey internal constructor(internal val rawBytes: ByteArray) :
                 if (rc != SCHNORR448_OK) {
                     throw Schnorr448Exception.fromProtoStatus(rc, keyIsPublic = true)
                 }
-                return ExtendedPublicKey(outXpubSeg.readBytes(EXTENDED_KEY_LEN)) to
-                    Tweak(outTweakSeg.readBytes(TWEAK_LEN))
+                val tweakBytes = outTweakSeg.readBytes(TWEAK_LEN)
+                return try {
+                    ExtendedPublicKey(outXpubSeg.readBytes(EXTENDED_KEY_LEN)) to
+                        Tweak.fromBytes(tweakBytes)
+                } finally {
+                    zeroize(tweakBytes)
+                }
             } finally {
                 zeroize(outTweakSeg)
             }
@@ -459,7 +506,7 @@ class ExtendedPublicKey internal constructor(internal val rawBytes: ByteArray) :
     }
 
     override fun equals(other: Any?): Boolean =
-        other is ExtendedPublicKey && rawBytes.contentEquals(other.rawBytes)
+        other is ExtendedPublicKey && ctEq(rawBytes, other.rawBytes)
 
     override fun hashCode(): Int = rawBytes.contentHashCode()
 
@@ -469,12 +516,10 @@ class ExtendedPublicKey internal constructor(internal val rawBytes: ByteArray) :
 }
 
 /** Derives a master [ExtendedSecretKey] from [seed] (`seed.size >= 16`). */
-fun masterFromSeed(seed: ByteArray): ExtendedSecretKey =
-    ExtendedSecretKey.masterFromSeed(seed)
+fun masterFromSeed(seed: ByteArray): ExtendedSecretKey = ExtendedSecretKey.masterFromSeed(seed)
 
 /** Extracts the [ExtendedPublicKey] corresponding to [xprv]. */
-fun toExtendedPublic(xprv: ExtendedSecretKey): ExtendedPublicKey =
-    xprv.toExtendedPublic()
+fun toExtendedPublic(xprv: ExtendedSecretKey): ExtendedPublicKey = xprv.toExtendedPublic()
 
 /** Derives a hardened or non-hardened child [ExtendedSecretKey] from [parent] at [index]. */
 fun deriveChildSecret(parent: ExtendedSecretKey, index: ChildIndex): ExtendedSecretKey =
@@ -492,30 +537,10 @@ fun deriveChildPublic(parent: ExtendedPublicKey, index: ChildIndex): ExtendedPub
 fun deriveChildPublic(parent: ExtendedPublicKey, rawIndex: UInt): ExtendedPublicKey =
     parent.deriveChild(rawIndex)
 
-/** Derives a non-hardened child [ExtendedPublicKey] and its additive [Tweak] from [parent] at [index]. */
-fun deriveChildPublicWithTweak(
-    parent: ExtendedPublicKey,
-    index: ChildIndex,
-): Pair<ExtendedPublicKey, Tweak> = parent.deriveChildWithTweak(index)
+/** Derives a non-hardened child [ExtendedPublicKey] and its intermediate additive [Tweak]. */
+fun deriveChildPublicWithTweak(parent: ExtendedPublicKey, index: ChildIndex): Pair<ExtendedPublicKey, Tweak> =
+    parent.deriveChildWithTweak(index)
 
-/** Derives a non-hardened child [ExtendedPublicKey] and its additive [Tweak] from [parent] at [rawIndex]. */
-fun deriveChildPublicWithTweak(
-    parent: ExtendedPublicKey,
-    rawIndex: UInt,
-): Pair<ExtendedPublicKey, Tweak> = parent.deriveChildWithTweak(rawIndex)
-
-/** Iteratively derives a descendant [ExtendedSecretKey] from [parent] along [path]. */
-fun derivePath(parent: ExtendedSecretKey, path: Iterable<ChildIndex>): ExtendedSecretKey =
-    parent.derivePath(path)
-
-/** Iteratively derives a descendant [ExtendedPublicKey] from [parent] along [path]. */
-fun derivePath(parent: ExtendedPublicKey, path: Iterable<ChildIndex>): ExtendedPublicKey =
-    parent.derivePath(path)
-
-/** Derives a descendant [ExtendedSecretKey] from [parent] along a BIP-32 path string [path]. */
-fun derivePathStr(parent: ExtendedSecretKey, path: String): ExtendedSecretKey =
-    parent.derivePathStr(path)
-
-/** Derives a descendant [ExtendedPublicKey] from [parent] along a non-hardened BIP-32 path string [path]. */
-fun derivePathStr(parent: ExtendedPublicKey, path: String): ExtendedPublicKey =
-    parent.derivePathStr(path)
+/** Derives a non-hardened child [ExtendedPublicKey] and its intermediate additive [Tweak]. */
+fun deriveChildPublicWithTweak(parent: ExtendedPublicKey, rawIndex: UInt): Pair<ExtendedPublicKey, Tweak> =
+    parent.deriveChildWithTweak(rawIndex)

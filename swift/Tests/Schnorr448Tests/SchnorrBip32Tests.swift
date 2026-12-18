@@ -1,3 +1,4 @@
+import Decaf448
 import Foundation
 import Schnorr448
 import Testing
@@ -79,6 +80,17 @@ struct SchnorrBip32Tests {
         decodeHex("58ad4871 5c9a1025 69b68b88 362a4b06 45781f5a 19eb7e59 c6a4686f d0f0750f f42e3d7a f1ab38c2 9d69b670 f3125891 9c9fdbf6 093d06c0")
     }
 
+    @Test("Direct Decaf448 module type unification")
+    func directDecaf448ModuleTypeUnification() {
+        #expect(ObjectIdentifier(Schnorr448.SecretKey.self) == ObjectIdentifier(Decaf448.SecretKey.self))
+        #expect(ObjectIdentifier(Schnorr448.PublicKey.self) == ObjectIdentifier(Decaf448.PublicKey.self))
+        #expect(ObjectIdentifier(Schnorr448.Tweak.self) == ObjectIdentifier(Decaf448.Tweak.self))
+        #expect(ObjectIdentifier(Schnorr448.Scalar.self) == ObjectIdentifier(Decaf448.Scalar.self))
+        #expect(ObjectIdentifier(Schnorr448.Element.self) == ObjectIdentifier(Decaf448.Element.self))
+        #expect(ObjectIdentifier(Schnorr448.KeyPair.self) == ObjectIdentifier(Decaf448.KeyPair.self))
+        #expect(ObjectIdentifier(Schnorr448.Keypair.self) == ObjectIdentifier(Decaf448.KeyPair.self))
+    }
+
     @Test("Matches independent Python BIP-32 & Schnorr oracle")
     func matchesIndependentPythonOracle() throws {
         let seed = (0..<32).map(UInt8.init)
@@ -149,7 +161,8 @@ struct SchnorrBip32Tests {
         let aux = fillPattern(count: 32, mul: 53, bias: 11)
 
         for badSk in [[UInt8](repeating: 0, count: 56), scalarL(), scalarLPlus1(), scalarPow446(), [UInt8](repeating: 0xFF, count: 56)] {
-            #expect(throws: Schnorr448Error.invalidSecretKey) { try SecretKey(bytes: badSk) }
+            #expect(throws: Decaf448Error.invalidSecretKey) { try SecretKey(bytes: badSk) }
+            #expect(throws: Decaf448Error.invalidSecretKey) { try KeyPair(bytes: badSk) }
         }
 
         var oneBytes = [UInt8](repeating: 0, count: 56)
@@ -169,7 +182,7 @@ struct SchnorrBip32Tests {
         var genNegLsb = Element.generator.bytes
         genNegLsb[0] |= 1
         for badPk in [[UInt8](repeating: 0, count: 56), fieldP(), fieldPPlus1(), [UInt8](repeating: 0xFF, count: 56), invalidElemNonCanonical(), invalidElemNegativeLsb(), genNegLsb, invalidElemNonSquare()] {
-            #expect(throws: Schnorr448Error.invalidPublicKey) { try PublicKey(bytes: badPk) }
+            #expect(throws: Decaf448Error.invalidPublicKey) { try PublicKey(bytes: badPk) }
             #expect(throws: Schnorr448Error.invalidPublicKey) { try verifyRaw(publicKeyBytes: badPk, digest: digest, signatureBytes: sig.bytes) }
         }
 
@@ -299,9 +312,10 @@ struct SchnorrBip32Tests {
         try tweakedPk.verify(digest: digest, signature: sig)
 
         let cancelTweak = Tweak(scalar: -sk.toScalar())
-        #expect(throws: Schnorr448Error.derivationFailed) { try sk.tweakAdd(cancelTweak) }
-        #expect(throws: Schnorr448Error.derivationFailed) { try pk.tweakAdd(cancelTweak) }
-        #expect(throws: Schnorr448Error.invalidTweak) { try Tweak(bytes: scalarL()) }
+        #expect(throws: Decaf448Error.invalidSecretKey) { try sk.tweakAdd(cancelTweak) }
+        #expect(throws: Decaf448Error.invalidPublicKey) { try pk.tweakAdd(cancelTweak) }
+        #expect(throws: Decaf448Error.invalidSecretKey) { try Keypair(secretKey: sk).tweakAdd(cancelTweak) }
+        #expect(throws: Decaf448Error.invalidTweak) { try Tweak(bytes: scalarL()) }
     }
 
     @Test("Decaf448 scalar and element group laws")
@@ -313,7 +327,7 @@ struct SchnorrBip32Tests {
 
         #expect(id.isIdentity)
         #expect(!g.isIdentity)
-        #expect(throws: Schnorr448Error.invalidPublicKey) { try PublicKey(element: id) }
+        #expect(throws: Decaf448Error.invalidPublicKey) { try PublicKey(element: id) }
         _ = try PublicKey(element: g)
 
         #expect(Element.scalarMulBase(.zero) == id)
@@ -373,12 +387,12 @@ struct SchnorrBip32Tests {
         #expect(try ExtendedPublicKey(bytes: xpub.bytes) == xpub)
         #expect(try Signature(bytes: sig.bytes) == sig)
 
-        #expect(throws: Schnorr448Error.invalidLength(expected: secretKeyLength, actual: 55)) { try SecretKey(bytes: [UInt8](repeating: 1, count: 55)) }
-        #expect(throws: Schnorr448Error.invalidLength(expected: publicKeyLength, actual: 57)) { try PublicKey(bytes: [UInt8](repeating: 1, count: 57)) }
+        #expect(throws: Decaf448Error.invalidLength(expected: secretKeyLength, actual: 55)) { try SecretKey(bytes: [UInt8](repeating: 1, count: 55)) }
+        #expect(throws: Decaf448Error.invalidLength(expected: publicKeyLength, actual: 57)) { try PublicKey(bytes: [UInt8](repeating: 1, count: 57)) }
         #expect(throws: Schnorr448Error.invalidLength(expected: signatureLength, actual: 111)) { try Signature(bytes: [UInt8](repeating: 0, count: 111)) }
-        #expect(throws: Schnorr448Error.invalidLength(expected: tweakLength, actual: 10)) { try Tweak(bytes: [UInt8](repeating: 0, count: 10)) }
-        #expect(throws: Schnorr448Error.invalidHex) { try PublicKey(hex: "deadbeef") }
-        #expect(throws: Schnorr448Error.invalidHex) { try SecretKey(hex: String(repeating: "zz", count: secretKeyLength)) }
+        #expect(throws: Decaf448Error.invalidLength(expected: tweakLength, actual: 10)) { try Tweak(bytes: [UInt8](repeating: 0, count: 10)) }
+        #expect(throws: Decaf448Error.invalidHex) { try PublicKey(hex: "deadbeef") }
+        #expect(throws: Decaf448Error.invalidHex) { try SecretKey(hex: String(repeating: "zz", count: secretKeyLength)) }
 
         var secretBuf = [UInt8](repeating: 0xAA, count: 64)
         zeroize(&secretBuf)

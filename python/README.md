@@ -1,8 +1,8 @@
 # `schnorr448` Python Bindings
 
-Zero-dependency Python 3.9+ bindings for **`schnorr448.zig`**, providing **hedged deterministic SHA-256 Schnorr signatures**, **HMAC-SHA256 BIP-32-like hierarchical key derivation**, and **MuSig2\*** ($n$-of-$n$ two-round Schnorr multi-signatures) over the RFC 9496 **Decaf448** prime-order elliptic curve group.
+Python 3.9+ bindings for **`schnorr448.zig`**, built on top of the [`decaf448`](https://pypi.org/project/decaf448/) (`>=0.2.0,<0.3`) PyO3 package and providing **hedged deterministic SHA-256 Schnorr signatures**, **HMAC-SHA256 BIP-32-like hierarchical key derivation**, and **MuSig2\*** ($n$-of-$n$ two-round Schnorr multi-signatures) over the RFC 9496 **Decaf448** prime-order elliptic curve group.
 
-All scalar, curve, encoding, transcript hashing, and constant-time secret wiping operations delegate 100% to the freestanding Zig C ABI (`libschnorr448` + `libdecaf448`).
+Core group, scalar, key, and constant-time primitives (`Scalar`, `Element`, `SecretKey`, `PublicKey`, `Tweak`, `KeyPair` / `Keypair`, `Decaf448Error`) are re-exported directly from `decaf448`, while all Schnorr, BIP-32, and MuSig2\* operations delegate to the freestanding Zig `libschnorr448` C shared library.
 
 ## Installation & Layout
 
@@ -68,8 +68,8 @@ verify(ctx.aggregate_public_key(), digest, agg_sig)
 
 ## Environment Variables
 
-- `SCHNORR448_LIB_DIR`: Load prebuilt `libschnorr448.{dylib,so,dll}` (and `libdecaf448.{dylib,so,dll}` unless `DECAF448_LIB_DIR` is also set) instead of invoking `zig`.
-- `DECAF448_LIB_DIR`: Optional directory override for `libdecaf448.{dylib,so,dll}` when `SCHNORR448_LIB_DIR` is set.
+- `SCHNORR448_LIB_DIR`: Load prebuilt `libschnorr448.{dylib,so,dll}` instead of invoking `zig`.
+- `SCHNORR448_LIB_PATH`: Explicit file path to a prebuilt `libschnorr448.{dylib,so,dll}`.
 - `ZIG`: Path to the Zig 0.17.1+ compiler binary (defaults to `"zig"`).
 - `SCHNORR448_ZIG_OPTIMIZE`: Zig optimization mode when compiling from source (defaults to `"ReleaseFast"`).
 - `SCHNORR448_ZIG_TARGET`: Optional explicit Zig target triple.

@@ -13,9 +13,9 @@ from schnorr448 import (
     AggNonce,
     Element,
     InvalidElementError,
-    InvalidLengthError,
     InvalidNonceError,
     InvalidPublicKeyError,
+    InvalidScalarError,
     InvalidSignatureError,
     PubNonce,
     PublicKey,
@@ -63,7 +63,7 @@ class TestRfc9496(unittest.TestCase):
             point = Element.from_bytes(raw)
             scalar_bytes = bytearray(56)
             scalar_bytes[0] = i
-            with Scalar.from_bytes(scalar_bytes) as s:
+            with Scalar.from_bytes(bytes(scalar_bytes)) as s:
                 multiple = Element.scalar_mul_base(s)
             self.assertEqual(point, total)
             self.assertEqual(multiple.to_bytes(), raw)
@@ -112,11 +112,12 @@ class TestRfc9496(unittest.TestCase):
     def test_decaf_requires_exactly_56_bytes(self) -> None:
         for length in (0, 32, 55, 57, 112):
             data = bytes(length)
-            for cls in (Element, Scalar, PublicKey):
-                with self.assertRaises(InvalidLengthError) as ctx:
-                    cls.from_bytes(data)
-                self.assertEqual(ctx.exception.expected, 56)
-                self.assertEqual(ctx.exception.actual, length)
+            with self.assertRaises(InvalidElementError):
+                Element.from_bytes(data)
+            with self.assertRaises(InvalidScalarError):
+                Scalar.from_bytes(data)
+            with self.assertRaises(InvalidPublicKeyError):
+                PublicKey.from_bytes(data)
 
 
 if __name__ == "__main__":

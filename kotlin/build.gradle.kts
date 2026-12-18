@@ -2,6 +2,7 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     kotlin("jvm") version "2.1.20"
+    `java-library`
     `maven-publish`
     signing
 }
@@ -15,6 +16,7 @@ repositories {
 }
 
 dependencies {
+    api("io.cyphernet:decaf448:0.2.0")
     testImplementation(kotlin("test"))
 }
 
@@ -32,85 +34,112 @@ kotlin {
     }
 }
 
+private data class TargetSpec(
+    val dir: String,
+    val zigTarget: String,
+    val protoName: String,
+    val pic: Boolean,
+)
+
+private val allZigTargets = listOf(
+    TargetSpec("macos-aarch64", "aarch64-macos.14.0", "libschnorr448.dylib", true),
+    TargetSpec("macos-x86_64", "x86_64-macos.14.0", "libschnorr448.dylib", true),
+    TargetSpec("linux-x86_64", "x86_64-linux-gnu", "libschnorr448.so", true),
+    TargetSpec("linux-aarch64", "aarch64-linux-gnu", "libschnorr448.so", true),
+    TargetSpec("windows-x86_64", "x86_64-windows-gnu", "schnorr448.dll", false),
+    TargetSpec("windows-aarch64", "aarch64-windows-gnu", "schnorr448.dll", false),
+)
+
+private fun hostZigTarget(): TargetSpec {
+    val osName = System.getProperty("os.name").lowercase()
+    val archName = System.getProperty("os.arch").lowercase()
+    val osPart = when {
+        osName.contains("mac") || osName.contains("darwin") -> "macos"
+        osName.contains("linux") -> "linux"
+        osName.contains("win") -> "windows"
+        else -> error("Unsupported host OS: $osName")
+    }
+    val archPart = when (archName) {
+        "aarch64", "arm64" -> "aarch64"
+        "amd64", "x86_64" -> "x86_64"
+        else -> error("Unsupported host CPU architecture: $archName")
+    }
+    return allZigTargets.first { it.dir == "$osPart-$archPart" }
+}
+
 val generatedNativesDir = layout.buildDirectory.dir("generated-native-resources")
 
-val compileZigNatives by tasks.registering {
+fun buildZigTargets(targets: List<TargetSpec>, outBase: java.io.File, scratchDir: java.io.File) {
     val repoRoot = projectDir.parentFile
-    val protoSrc = repoRoot.resolve("src")
-    val decafRoot = repoRoot.resolve("deps/decaf448.zig")
-    inputs.dir(protoSrc)
-    inputs.dir(decafRoot.resolve("src"))
+    val protoSrc = projectDir.resolve("zig/src").takeIf { it.resolve("c_api.zig").isFile }?.canonicalFile
+        ?: repoRoot.resolve("src").canonicalFile
+    val decafRoot = projectDir.resolve("zig/decaf448").takeIf { it.resolve("src/root.zig").isFile }?.canonicalFile
+        ?: repoRoot.resolve("deps/decaf448.zig").canonicalFile
+
+    val zigBin = System.getenv("ZIG")?.takeIf { it.isNotEmpty() } ?: "zig"
+    val optimize = System.getenv("SCHNORR448_ZIG_OPTIMIZE")?.takeIf { it.isNotEmpty() } ?: "ReleaseFast"
+    outBase.deleteRecursively()
+
+    val localCache = scratchDir.resolve("local").apply { mkdirs() }
+    val globalCache = scratchDir.resolve("global").apply { mkdirs() }
+
+    val decafMod = decafRoot.resolve("src/root.zig").absolutePath
+    val protoCApi = protoSrc.resolve("c_api.zig").absolutePath
+
+    for (spec in targets) {
+        val dir = outBase.resolve("org/lnpbp/schnorr448/native/${spec.dir}").apply { mkdirs() }
+        val outFile = dir.resolve(spec.protoName)
+        val depPerModFlags = mutableListOf("-O$optimize", "-fstrip", "-target", spec.zigTarget)
+        if (spec.pic) depPerModFlags.add("-fPIC")
+
+        val cmd = mutableListOf(
+            zigBin,
+            "build-lib",
+            "-dynamic",
+            "-O$optimize",
+            "-fstrip",
+            "-target",
+            spec.zigTarget,
+            "-femit-bin=${outFile.absolutePath}",
+        )
+        if (spec.pic) cmd.add("-fPIC")
+        cmd.addAll(listOf("--dep", "decaf448", "-Mroot=$protoCApi") + depPerModFlags + listOf("-Mdecaf448=$decafMod"))
+
+        val pb = ProcessBuilder(cmd)
+        pb.environment()["ZIG_LOCAL_CACHE_DIR"] = localCache.absolutePath
+        pb.environment()["ZIG_GLOBAL_CACHE_DIR"] = globalCache.absolutePath
+        pb.inheritIO()
+        val rc = pb.start().waitFor()
+        check(rc == 0) { "zig build-lib failed with exit code $rc for ${spec.zigTarget}" }
+    }
+}
+
+val compileZigNative by tasks.registering {
     outputs.dir(generatedNativesDir)
-
     doLast {
-        val zigBin = System.getenv("ZIG")?.takeIf { it.isNotEmpty() } ?: "zig"
-        val optimize = System.getenv("SCHNORR448_ZIG_OPTIMIZE")?.takeIf { it.isNotEmpty() } ?: "ReleaseFast"
-        val outBase = generatedNativesDir.get().asFile
-        outBase.deleteRecursively()
+        buildZigTargets(listOf(hostZigTarget()), generatedNativesDir.get().asFile, temporaryDir.resolve("zig-cache"))
+    }
+}
 
-        val cacheRoot = temporaryDir.resolve("zig-cache")
-        val localCache = cacheRoot.resolve("local").apply { mkdirs() }
-        val globalCache = cacheRoot.resolve("global").apply { mkdirs() }
-
-        data class TargetSpec(
-            val dir: String,
-            val zigTarget: String,
-            val decafName: String,
-            val protoName: String,
-            val pic: Boolean,
-        )
-
-        val targets = listOf(
-            TargetSpec("macos-aarch64", "aarch64-macos.14.0", "libdecaf448.dylib", "libschnorr448.dylib", true),
-            TargetSpec("macos-x86_64", "x86_64-macos.14.0", "libdecaf448.dylib", "libschnorr448.dylib", true),
-            TargetSpec("linux-x86_64", "x86_64-linux-gnu", "libdecaf448.so", "libschnorr448.so", true),
-            TargetSpec("linux-aarch64", "aarch64-linux-gnu", "libdecaf448.so", "libschnorr448.so", true),
-            TargetSpec("windows-x86_64", "x86_64-windows-gnu", "decaf448.dll", "schnorr448.dll", false),
-            TargetSpec("windows-aarch64", "aarch64-windows-gnu", "decaf448.dll", "schnorr448.dll", false),
-        )
-
-        fun runZig(outFile: java.io.File, zTarget: String, pic: Boolean, modArgs: List<String>) {
-            val cmd = mutableListOf(
-                zigBin,
-                "build-lib",
-                "-dynamic",
-                "-O$optimize",
-                "-fstrip",
-                "-target",
-                zTarget,
-                "-femit-bin=${outFile.absolutePath}",
-            )
-            if (pic) cmd.add("-fPIC")
-            cmd.addAll(modArgs)
-            val pb = ProcessBuilder(cmd)
-            pb.environment()["ZIG_LOCAL_CACHE_DIR"] = localCache.absolutePath
-            pb.environment()["ZIG_GLOBAL_CACHE_DIR"] = globalCache.absolutePath
-            pb.inheritIO()
-            val rc = pb.start().waitFor()
-            check(rc == 0) { "zig build-lib failed with exit code $rc for $zTarget" }
-        }
-
-        val decafCApi = decafRoot.resolve("src/c_api.zig").absolutePath
-        val decafMod = decafRoot.resolve("src/root.zig").absolutePath
-        val protoCApi = protoSrc.resolve("c_api.zig").absolutePath
-
-        for (spec in targets) {
-            val dir = outBase.resolve("org/lnpbp/schnorr448/native/${spec.dir}").apply { mkdirs() }
-            val depPerModFlags = mutableListOf("-O$optimize", "-fstrip", "-target", spec.zigTarget)
-            if (spec.pic) depPerModFlags.add("-fPIC")
-            runZig(dir.resolve(spec.decafName), spec.zigTarget, spec.pic, listOf("-Mroot=$decafCApi"))
-            runZig(
-                dir.resolve(spec.protoName),
-                spec.zigTarget,
-                spec.pic,
-                listOf("--dep", "decaf448", "-Mroot=$protoCApi") + depPerModFlags + listOf("-Mdecaf448=$decafMod"),
-            )
-        }
+val compileAllZigNatives by tasks.registering {
+    outputs.dir(generatedNativesDir)
+    doLast {
+        buildZigTargets(allZigTargets, generatedNativesDir.get().asFile, temporaryDir.resolve("zig-cache"))
     }
 }
 
 sourceSets.main {
-    resources.srcDir(compileZigNatives)
+    resources.srcDir(generatedNativesDir)
+}
+
+tasks.named("processResources") {
+    dependsOn(
+        if (providers.gradleProperty("bundleAllNatives").isPresent) {
+            compileAllZigNatives
+        } else {
+            compileZigNative
+        }
+    )
 }
 
 tasks.withType<Jar>().configureEach {

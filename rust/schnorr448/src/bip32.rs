@@ -2,13 +2,16 @@
 
 use core::{fmt, ptr::NonNull, str::FromStr};
 
+use ::decaf448::{
+    PUBLIC_KEY_LEN, SECRET_KEY_LEN, TWEAK_LEN, ct_eq,
+    hex::{decode_hex, fmt_hex_lower, fmt_hex_upper},
+    zeroize,
+};
 use schnorr448_ffi as ffi;
 
 use crate::{
     AuxRand, Digest, Error, PublicKey, Result, SecretKey, Signature, Tweak,
-    keys::{PUBLIC_KEY_LEN, SECRET_KEY_LEN, TWEAK_LEN},
     schnorr::{SchnorrSigner, SchnorrVerifier},
-    util::{ct_eq, decode_hex, fmt_hex_lower, fmt_hex_upper, zeroize},
 };
 
 /// BIP-32 chain code length in bytes (`32`).

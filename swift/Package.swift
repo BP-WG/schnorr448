@@ -39,9 +39,13 @@ let hasArtifactBundle = FileManager.default.fileExists(
         .path
 )
 
+var packageDependencies: [Package.Dependency] = []
 var targets: [Target] = []
 
 if hasArtifactBundle {
+    packageDependencies.append(
+        .package(id: "cyphernet.decaf448", from: "0.2.0")
+    )
     targets.append(
         .binaryTarget(
             name: "_CSchnorr448",
@@ -51,24 +55,30 @@ if hasArtifactBundle {
     targets.append(
         .target(
             name: "Schnorr448",
-            dependencies: ["_CSchnorr448"]
+            dependencies: [
+                .product(name: "decaf448", package: "cyphernet.decaf448"),
+                "_CSchnorr448",
+            ]
         )
     )
 } else {
     let optimize = env["SCHNORR448_ZIG_OPTIMIZE"] ?? "ReleaseFast"
     let targetTriple = hostTarget(env: env)
     let ffiPlugins: [Target.PluginUsage]
-    let linkerFlags: [String]
+    let decafLinkerFlags: [String]
+    let schnorrLinkerFlags: [String]
 
     if let libDir = env["SCHNORR448_LIB_DIR"], !libDir.isEmpty {
         let decafDir = env["DECAF448_LIB_DIR"] ?? libDir
-        linkerFlags = ["\(libDir)/libschnorr448.a", "\(decafDir)/libdecaf448.a"]
+        decafLinkerFlags = ["\(decafDir)/libdecaf448.a"]
+        schnorrLinkerFlags = ["\(libDir)/libschnorr448.a"]
         ffiPlugins = []
     } else {
         let keyHash = fnv1a64Hex("schnorr448-0.2.0|\(optimize)|\(targetTriple)")
         let outLibDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("schnorr448-swift-\(keyHash)").path
-        linkerFlags = ["\(outLibDir)/libschnorr448.a", "\(outLibDir)/libdecaf448.a"]
+        decafLinkerFlags = ["\(outLibDir)/libdecaf448.a"]
+        schnorrLinkerFlags = ["\(outLibDir)/libschnorr448.a"]
         ffiPlugins = [.plugin(name: "ZigBuildPlugin")]
         targets.append(
             .plugin(
@@ -80,6 +90,22 @@ if hasArtifactBundle {
 
     targets.append(
         .target(
+            name: "_CDecaf448",
+            path: "Sources/_CDecaf448",
+            publicHeadersPath: "include"
+        )
+    )
+    targets.append(
+        .target(
+            name: "Decaf448",
+            dependencies: ["_CDecaf448"],
+            path: "Sources/Decaf448",
+            linkerSettings: [.unsafeFlags(decafLinkerFlags)],
+            plugins: ffiPlugins
+        )
+    )
+    targets.append(
+        .target(
             name: "_CSchnorr448",
             publicHeadersPath: "include"
         )
@@ -87,8 +113,8 @@ if hasArtifactBundle {
     targets.append(
         .target(
             name: "Schnorr448",
-            dependencies: ["_CSchnorr448"],
-            linkerSettings: [.unsafeFlags(linkerFlags)],
+            dependencies: ["Decaf448", "_CSchnorr448"],
+            linkerSettings: [.unsafeFlags(schnorrLinkerFlags)],
             plugins: ffiPlugins
         )
     )
@@ -142,5 +168,6 @@ let package = Package(
     products: [
         .library(name: "schnorr448", targets: ["Schnorr448"]),
     ],
+    dependencies: packageDependencies,
     targets: targets
 )

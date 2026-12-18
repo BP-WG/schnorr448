@@ -9,8 +9,10 @@ import subprocess
 import sys
 import unittest
 
+import decaf448
 import schnorr448
 import schnorr448._ffi as ffi
+from schnorr448.util import zeroize
 
 
 def _u8_buf(data: bytes) -> ctypes.Array[ctypes.c_uint8]:
@@ -111,10 +113,7 @@ class TestSchnorr448Ffi(unittest.TestCase):
             ffi.schnorr448_bip32_master_from_seed(ctypes.byref(master), seed_buf, len(seed)),
             ffi.SCHNORR448_OK,
         )
-        self.assertEqual(
-            ffi.decaf448_seckey_validate(ctypes.byref(master.seckey)),
-            ffi.DECAF448_OK,
-        )
+        decaf448.SecretKey.validate(bytes(master.seckey.bytes))
 
         # In-place hardened derivation m / 44' followed by non-hardened / 7.
         acct = ffi.schnorr448_xprv_t.from_buffer_copy(master)
@@ -129,10 +128,7 @@ class TestSchnorr448Ffi(unittest.TestCase):
             ffi.schnorr448_bip32_xpub_from_xprv(ctypes.byref(acct_xpub), ctypes.byref(acct)),
             ffi.SCHNORR448_OK,
         )
-        self.assertEqual(
-            ffi.decaf448_pubkey_validate(ctypes.byref(acct_xpub.pubkey)),
-            ffi.DECAF448_OK,
-        )
+        decaf448.PublicKey.validate(bytes(acct_xpub.pubkey.bytes))
         self.assertEqual(
             ffi.schnorr448_bip32_derive_xpub(
                 ctypes.byref(acct_xpub), ctypes.byref(acct_xpub), ffi.SCHNORR448_HARDENED_BIT
@@ -155,14 +151,8 @@ class TestSchnorr448Ffi(unittest.TestCase):
             ffi.SCHNORR448_OK,
         )
 
-        direct_pk = ffi.decaf448_pubkey_t()
-        self.assertEqual(
-            ffi.decaf448_pubkey_from_seckey(
-                ctypes.byref(direct_pk), ctypes.byref(child_xprv.seckey)
-            ),
-            ffi.DECAF448_OK,
-        )
-        self.assertEqual(bytes(direct_pk.bytes), bytes(child_xpub.pubkey.bytes))
+        direct_pk = decaf448.SecretKey.from_bytes(bytes(child_xprv.seckey.bytes)).public_key()
+        self.assertEqual(bytes(direct_pk), bytes(child_xpub.pubkey.bytes))
         self.assertEqual(
             bytes(child_xprv.chain_code.bytes), bytes(child_xpub.chain_code.bytes)
         )
@@ -221,16 +211,14 @@ class TestSchnorr448Ffi(unittest.TestCase):
             ffi.SCHNORR448_OK,
         )
 
-        ffi.decaf448_zeroize(ctypes.byref(master), ctypes.sizeof(ffi.schnorr448_xprv_t))
-        ffi.decaf448_zeroize(ctypes.byref(acct), ctypes.sizeof(ffi.schnorr448_xprv_t))
-        ffi.decaf448_zeroize(ctypes.byref(child_xprv), ctypes.sizeof(ffi.schnorr448_xprv_t))
-        ffi.decaf448_zeroize(None, 0)
-        ffi.decaf448_zeroize(None, 56)
+        zeroize(master)
+        zeroize(acct)
+        zeroize(child_xprv)
         self.assertEqual(bytes(master.seckey.bytes), bytes(56))
         self.assertEqual(bytes(master.chain_code.bytes), bytes(32))
 
         # Also verify SCHNORR448_LIB_DIR prebuilt resolution path in subprocess.
-        decaf_path, proto_path = ffi.resolve_shared_libraries()
+        proto_path = ffi.resolve_shared_library()
         env = os.environ.copy()
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         src_dir = str(Path(__file__).resolve().parents[1] / "src")
@@ -239,7 +227,6 @@ class TestSchnorr448Ffi(unittest.TestCase):
             f"{src_dir}{os.pathsep}{existing_pypath}" if existing_pypath else src_dir
         )
         env["SCHNORR448_LIB_DIR"] = str(proto_path.parent)
-        env["DECAF448_LIB_DIR"] = str(decaf_path.parent)
         proc = subprocess.run(
             [sys.executable, "-c", "import schnorr448._ffi as f; assert f.SCHNORR448_OK == 0"],
             env=env,
@@ -320,7 +307,7 @@ class TestSchnorr448Ffi(unittest.TestCase):
             ),
             ffi.SCHNORR448_OK,
         )
-        ffi.decaf448_zeroize(ctypes.byref(xprv), ctypes.sizeof(ffi.schnorr448_xprv_t))
+        zeroize(xprv)
 
     def test_ffi_musig2_and_bip32_tweak_end_to_end_and_null_guards(self) -> None:
         seeds = [
@@ -341,13 +328,9 @@ class TestSchnorr448Ffi(unittest.TestCase):
                 ffi.SCHNORR448_OK,
             )
             sks[i] = ffi.decaf448_seckey_t.from_buffer_copy(xprv.seckey)
-            self.assertEqual(
-                ffi.decaf448_pubkey_from_seckey(
-                    ctypes.byref(pks[i]), ctypes.byref(sks[i])
-                ),
-                ffi.DECAF448_OK,
-            )
-            ffi.decaf448_zeroize(ctypes.byref(xprv), ctypes.sizeof(ffi.schnorr448_xprv_t))
+            pk_obj = decaf448.SecretKey.from_bytes(bytes(sks[i].bytes)).public_key()
+            pks[i] = ffi.decaf448_pubkey_t.from_buffer_copy(bytes(pk_obj))
+            zeroize(xprv)
 
         # Null & count guards.
         self.assertEqual(
@@ -618,8 +601,8 @@ class TestSchnorr448Ffi(unittest.TestCase):
             ffi.SCHNORR448_OK,
         )
 
-        ffi.decaf448_zeroize(ctypes.byref(sks), ctypes.sizeof(sks))
-        ffi.decaf448_zeroize(ctypes.byref(sorted_sks), ctypes.sizeof(sorted_sks))
+        zeroize(sks)
+        zeroize(sorted_sks)
 
 
 if __name__ == "__main__":

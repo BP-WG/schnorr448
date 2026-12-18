@@ -1,10 +1,17 @@
 package org.lnpbp.schnorr448
 
+import io.cyphernet.decaf448.DECAF448_ERR_INVALID_ELEMENT
+import io.cyphernet.decaf448.DECAF448_ERR_INVALID_SCALAR
+import io.cyphernet.decaf448.Decaf448Exception
+
 /**
- * Sealed exception hierarchy returned by Decaf448 key, Schnorr signature, BIP-32,
- * and MuSig2* operations.
+ * Sealed exception hierarchy returned by Schnorr signature, BIP-32, and MuSig2* operations.
+ *
+ * Extends [Decaf448Exception] so callers can catch [Decaf448Exception] uniformly across
+ * both core group/key operations and protocol operations, while preserving exhaustive
+ * `when (e: Schnorr448Exception)` matching on protocol errors.
  */
-sealed class Schnorr448Exception(message: String) : Exception(message) {
+sealed class Schnorr448Exception(message: String) : Decaf448Exception(message) {
     /** Secret key is zero or not a canonical scalar (`>= l`). */
     class InvalidSecretKey :
         Schnorr448Exception("invalid Decaf448 secret key (zero or non-canonical >= l)") {

@@ -1,3 +1,4 @@
+@_exported import Decaf448
 internal import _CSchnorr448
 import Foundation
 
@@ -22,10 +23,8 @@ public struct Signature: Equatable, Hashable, Comparable, Sendable, CustomString
     public init(bytes: some ContiguousBytes) throws(Schnorr448Error) {
         let sig = try bytesToCStruct(bytes, expectedLength: signatureLength, into: schnorr448_sig_t.self)
         let rawBytes = cStructToBytes(sig)
-        var r = try bytesToCStruct(Array(rawBytes[0..<elementLength]), expectedLength: elementLength, into: decaf448_element_t.self)
-        var s = try bytesToCStruct(Array(rawBytes[elementLength..<signatureLength]), expectedLength: scalarLength, into: decaf448_scalar_t.self)
-        let rOk = decaf448_element_validate(&r) == DECAF448_OK.rawValue
-        let sOk = decaf448_scalar_validate(&s) == DECAF448_OK.rawValue
+        let rOk = isValidDecaf { try Element.validate(Array(rawBytes[0..<elementLength])) }
+        let sOk = isValidDecaf { try Scalar.validate(Array(rawBytes[elementLength..<signatureLength])) }
         guard rOk && sOk else {
             throw .invalidSignature
         }
@@ -45,7 +44,7 @@ public struct Signature: Equatable, Hashable, Comparable, Sendable, CustomString
 
     /// Parses a canonical 112-byte signature from a 224-character hex string.
     public init(hex: String) throws(Schnorr448Error) {
-        let decoded = try decodeHex(hex, expectedByteLength: signatureLength, wipeOnError: false)
+        let decoded = try decodeSchnorrHex(hex, expectedByteLength: signatureLength, wipeOnError: false)
         try self.init(bytes: decoded)
     }
 
@@ -71,7 +70,9 @@ public struct Signature: Equatable, Hashable, Comparable, Sendable, CustomString
 
     /// Returns the response scalar `s` as a validated `Scalar`.
     public var sScalar: Scalar {
-        try! Scalar(bytes: sBytes)
+        var rawS = sBytes
+        defer { zeroize(&rawS) }
+        return try! Scalar(bytes: rawS)
     }
 
     /// Formats the canonical encoding as lowercase (or uppercase) hexadecimal.
@@ -80,7 +81,7 @@ public struct Signature: Equatable, Hashable, Comparable, Sendable, CustomString
     }
 
     public static func == (lhs: Signature, rhs: Signature) -> Bool {
-        lhs.bytes == rhs.bytes
+        constantTimeEqual(lhs.bytes, rhs.bytes)
     }
 
     public static func < (lhs: Signature, rhs: Signature) -> Bool {
@@ -111,11 +112,7 @@ internal func signSecretKeyPointer(
     let rc: Int32
     if let aux = auxRand {
         var rawAux = try bytesToCStruct(aux, expectedLength: auxRandLength, into: schnorr448_aux_rand_t.self)
-        defer {
-            withUnsafeMutableBytes(of: &rawAux) { buf in
-                decaf448_zeroize(buf.baseAddress, buf.count)
-            }
-        }
+        defer { zeroizeCStruct(&rawAux) }
         rc = schnorr448_sign(&outSig, skPtr, &rawDigest, &rawAux)
     } else {
         rc = schnorr448_sign(&outSig, skPtr, &rawDigest, nil)
@@ -132,7 +129,7 @@ internal func schnorrVerify(
     digest: some ContiguousBytes,
     signature: Signature
 ) throws(Schnorr448Error) {
-    var rawPk = publicKey.raw
+    var rawPk = publicKeyToCStruct(publicKey)
     var rawDigest = try bytesToCStruct(digest, expectedLength: digestLength, into: schnorr448_digest_t.self)
     var rawSig = signature.raw
     let rc = schnorr448_verify(&rawPk, &rawDigest, &rawSig)
@@ -171,5 +168,75 @@ public func verifyRaw(
     let rc = schnorr448_verify(&rawPk, &rawDigest, &rawSig)
     if rc != SCHNORR448_OK.rawValue {
         throw Schnorr448Error.fromProtoStatus(rc, keyIsPublic: true)
+    }
+}
+
+// ============================================================================
+// Schnorr Signing & Verification Extensions on `Decaf448` Key Types
+// ============================================================================
+
+extension SecretKey {
+    /// Signs a 32-byte pre-hashed `digest` using hedged deterministic Schnorr signing.
+    public func sign(
+        digest: some ContiguousBytes,
+        auxRand: (some ContiguousBytes)? = Optional<[UInt8]>.none
+    ) throws(Schnorr448Error) -> Signature {
+        try withSecretKeyCStruct(self) { ptr throws(Schnorr448Error) in
+            try signSecretKeyPointer(ptr, digest: digest, auxRand: auxRand)
+        }
+    }
+
+    /// Signs a 32-byte `digest` deterministically (`auxRand = nil`).
+    public func signDeterministic(digest: some ContiguousBytes) throws(Schnorr448Error) -> Signature {
+        try sign(digest: digest, auxRand: Optional<[UInt8]>.none)
+    }
+
+    /// Signs a 32-byte `digest` hedged with 32 bytes of auxiliary randomness `auxRand`.
+    public func signHedged(
+        digest: some ContiguousBytes,
+        auxRand: some ContiguousBytes
+    ) throws(Schnorr448Error) -> Signature {
+        try sign(digest: digest, auxRand: Optional(auxRand))
+    }
+}
+
+extension PublicKey {
+    /// Strictly verifies a 112-byte Schnorr `Signature` over a 32-byte `digest`.
+    public func verify(
+        digest: some ContiguousBytes,
+        signature: Signature
+    ) throws(Schnorr448Error) {
+        try schnorrVerify(publicKey: self, digest: digest, signature: signature)
+    }
+}
+
+extension KeyPair {
+    /// Signs a 32-byte pre-hashed `digest` using this key pair's secret key.
+    public func sign(
+        digest: some ContiguousBytes,
+        auxRand: (some ContiguousBytes)? = Optional<[UInt8]>.none
+    ) throws(Schnorr448Error) -> Signature {
+        try secretKey.sign(digest: digest, auxRand: auxRand)
+    }
+
+    /// Signs a 32-byte `digest` deterministically (`auxRand = nil`).
+    public func signDeterministic(digest: some ContiguousBytes) throws(Schnorr448Error) -> Signature {
+        try secretKey.signDeterministic(digest: digest)
+    }
+
+    /// Signs a 32-byte `digest` hedged with 32 bytes of auxiliary randomness `auxRand`.
+    public func signHedged(
+        digest: some ContiguousBytes,
+        auxRand: some ContiguousBytes
+    ) throws(Schnorr448Error) -> Signature {
+        try secretKey.signHedged(digest: digest, auxRand: auxRand)
+    }
+
+    /// Strictly verifies a 112-byte Schnorr `Signature` over `digest` against this key pair's public key.
+    public func verify(
+        digest: some ContiguousBytes,
+        signature: Signature
+    ) throws(Schnorr448Error) {
+        try publicKey.verify(digest: digest, signature: signature)
     }
 }

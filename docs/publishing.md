@@ -24,7 +24,7 @@ zig version # 0.17.1
 
 ## 1. Swift — Swift Package Registry & Swift Package Index (`schnorr448`)
 
-Swift Package Manager rejects versioned dependencies that use `.unsafeFlags(...)` or contain symlinks pointing outside the package root. `./swift/scripts/package.sh` cross-compiles `libdecaf448` + `libschnorr448` across 9 Apple and Linux targets into a Swift 6 `staticLibrary` `.artifactbundle` (`Artifacts/_CSchnorr448.artifactbundle`) and stages a clean, symlink-free package directory at `swift/dist/schnorr448` (package name `schnorr448`, library product `schnorr448`, Swift module `Schnorr448`).
+Swift Package Manager rejects versioned dependencies that use `.unsafeFlags(...)` or contain symlinks pointing outside the package root. `./swift/scripts/package.sh` cross-compiles `libschnorr448` across 9 Apple and Linux targets into a Swift 6 `staticLibrary` `.artifactbundle` (`Artifacts/_CSchnorr448.artifactbundle`), declares `.package(id: "cyphernet.decaf448", from: "0.2.0")`, and stages a clean, symlink-free package directory at `swift/dist/schnorr448` (package name `schnorr448`, library product `schnorr448`, Swift module `Schnorr448`).
 
 ### Step 1: Stage the Release Package
 

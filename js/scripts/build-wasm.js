@@ -15,6 +15,28 @@ const VALID_OPTIMIZE_MODES = new Set([
   'Debug',
 ]);
 
+export const EXPORTED_SYMBOLS = Object.freeze([
+  'decaf448_zeroize',
+  'schnorr448_sign',
+  'schnorr448_verify',
+  'schnorr448_bip32_master_from_seed',
+  'schnorr448_bip32_xpub_from_xprv',
+  'schnorr448_bip32_derive_xprv',
+  'schnorr448_bip32_derive_xpub',
+  'schnorr448_bip32_derive_xpub_tweak',
+  'schnorr448_musig2_key_sort',
+  'schnorr448_musig2_key_agg',
+  'schnorr448_musig2_apply_tweak',
+  'schnorr448_musig2_nonce_gen',
+  'schnorr448_musig2_counter_nonce_gen',
+  'schnorr448_musig2_nonce_agg',
+  'schnorr448_musig2_session_init',
+  'schnorr448_musig2_partial_sign',
+  'schnorr448_musig2_partial_verify',
+  'schnorr448_musig2_partial_sig_agg',
+  'schnorr448_musig2_deterministic_sign',
+]);
+
 /**
  * Resolves the bundled (or repository-level) Zig and C header source trees.
  */
@@ -117,7 +139,7 @@ export function getDefaultWasmCachePath(options = {}) {
   const stamp = computeSourceStamp(sources, zigBin, optimize);
   return path.join(
     os.tmpdir(),
-    'schnorr448-wasm-cache-v2',
+    'schnorr448-wasm-cache-v3',
     `schnorr448-${optimize}-${stamp}.wasm`,
   );
 }
@@ -181,7 +203,8 @@ export function buildWasm(options = {}) {
       [
         'build-exe',
         '-fno-entry',
-        '-rdynamic',
+        '-fstrip',
+        ...EXPORTED_SYMBOLS.map((sym) => `--export=${sym}`),
         `-femit-bin=${builtWasm}`,
         decafObj,
         '--dep',
@@ -229,6 +252,30 @@ export function buildWasm(options = {}) {
   } finally {
     fs.rmSync(workDir, { recursive: true, force: true });
   }
+}
+
+export function ensureWasmBuilt({ distOut = false, forceRebuild = false } = {}) {
+  if (!distOut && !forceRebuild) {
+    const explicitWasm = process.env.SCHNORR448_WASM_PATH;
+    if (explicitWasm && fs.existsSync(explicitWasm)) {
+      return explicitWasm;
+    }
+    const libDir = process.env.SCHNORR448_LIB_DIR;
+    if (libDir) {
+      const candidate = path.join(libDir, 'schnorr448.wasm');
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    }
+    const distWasm = path.join(PKG_ROOT, 'wasm', 'schnorr448.wasm');
+    if (fs.existsSync(distWasm)) {
+      return distWasm;
+    }
+  }
+  return buildWasm({
+    outFile: distOut ? path.join(PKG_ROOT, 'wasm', 'schnorr448.wasm') : undefined,
+    force: forceRebuild,
+  });
 }
 
 function parseCliArgs(argv) {

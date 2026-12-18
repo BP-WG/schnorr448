@@ -1,6 +1,6 @@
 # `schnorr448` JavaScript / TypeScript Bindings
 
-Zero-dependency ESM + TypeScript (`.d.ts`) package for **hedged deterministic SHA-256 Schnorr signatures**, **HMAC-SHA256 BIP-32 hierarchical key derivation**, and **MuSig2\*** ($n$-of-$n$ two-round Schnorr multi-signatures) over the RFC 9496 **Decaf448** prime-order elliptic curve group.
+ESM + TypeScript (`.d.ts`) package for **hedged deterministic SHA-256 Schnorr signatures**, **HMAC-SHA256 BIP-32 hierarchical key derivation**, and **MuSig2\*** ($n$-of-$n$ two-round Schnorr multi-signatures) over the RFC 9496 **Decaf448** prime-order elliptic curve group, built directly on top of the [`decaf448`](https://www.npmjs.com/package/decaf448) (`^0.2.0`) npm package and `decaf448/wasm` runtime.
 
 All finite-field, scalar, group, transcript hashing, and constant-time wiping operations delegate 100% to the freestanding Zig C ABI compiled to a zero-import WebAssembly module (`wasm32-freestanding`).
 

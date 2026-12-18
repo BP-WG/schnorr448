@@ -6,13 +6,13 @@ import { fileURLToPath } from 'node:url';
 import * as ffi from '../src/_wasm.js';
 import {
   ChainCode,
+  Decaf448Error,
   Element,
   ErrorCode,
   ExtendedPublicKey,
   HARDENED_BIT,
   PublicKey,
   Scalar,
-  Schnorr448Error,
   SecretKey,
   Session,
   Signature,
@@ -89,7 +89,7 @@ function sequence(len, start) {
 
 function expectErrCode(fn, expectedCode) {
   assert.throws(fn, (err) => {
-    assert.ok(err instanceof Schnorr448Error, `expected Schnorr448Error, got ${err}`);
+    assert.ok(err instanceof Decaf448Error, `expected Decaf448Error, got ${err}`);
     assert.equal(err.code, expectedCode);
     return true;
   });
@@ -115,10 +115,10 @@ function expectSignature(name, skBytes, digest, aux) {
 
   // Also verify directly through the raw Wasm C ABI.
   ffi.withScratch((arena) => {
-    const skPtr = arena.allocBytes(skBytes, true);
-    const pkPtr = arena.allocBytes(expectedPk);
-    const digestPtr = arena.allocBytes(digest);
-    const auxPtr = aux !== null ? arena.allocBytes(aux, true) : ffi.NULL_PTR;
+    const skPtr = arena.writeBytes(skBytes);
+    const pkPtr = arena.writeBytes(expectedPk);
+    const digestPtr = arena.writeBytes(digest);
+    const auxPtr = ffi.writeNullableBytes(arena, aux);
     const outSigPtr = arena.alloc(112);
 
     assert.equal(

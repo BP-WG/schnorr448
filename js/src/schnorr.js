@@ -1,9 +1,12 @@
-import { ELEMENT_LEN, Element, SCALAR_LEN, Scalar } from './decaf448.js';
-import { ErrorCode, Schnorr448Error } from './error.js';
-import * as ffi from './_wasm.js';
-import { PublicKey, SecretKey } from './keys.js';
 import {
   CUSTOM_INSPECT,
+  ELEMENT_LEN,
+  Element,
+  KeyPair,
+  PublicKey,
+  SCALAR_LEN,
+  Scalar,
+  SecretKey,
   compareBytesLex,
   ctEq,
   decodeHex,
@@ -11,7 +14,9 @@ import {
   encodeHexUpper,
   requireFixedBytes,
   zeroize,
-} from './util.js';
+} from 'decaf448';
+import * as ffi from './_wasm.js';
+import { ErrorCode, Schnorr448Error, decodeSchnorrHex, isValid } from './error.js';
 
 export const SIGNATURE_LEN = ffi.SCHNORR448_SIG_LEN;
 export const DIGEST_LEN = ffi.SCHNORR448_DIGEST_LEN;
@@ -39,13 +44,10 @@ export class Signature {
    * Rejects non-canonical `R` encodings or `s >= l` with `INVALID_SIGNATURE`.
    */
   static fromBytes(bytes) {
-    requireFixedBytes(bytes, SIGNATURE_LEN, 'signature');
-    const valid = ffi.withScratch((arena) => {
-      const sigPtr = arena.allocBytes(bytes);
-      const rOk = ffi.raw.decaf448_element_validate(sigPtr) === ffi.DECAF448_OK;
-      const sOk = ffi.raw.decaf448_scalar_validate(sigPtr + ELEMENT_LEN) === ffi.DECAF448_OK;
-      return rOk && sOk;
-    });
+    requireFixedBytes(bytes, SIGNATURE_LEN, 'signature', Schnorr448Error);
+    const valid =
+      isValid(Element.validate, bytes.subarray(0, ELEMENT_LEN)) &&
+      isValid(Scalar.validate, bytes.subarray(ELEMENT_LEN, SIGNATURE_LEN));
     if (!valid) {
       throw new Schnorr448Error(ErrorCode.INVALID_SIGNATURE);
     }
@@ -60,8 +62,8 @@ export class Signature {
    * Constructs a signature from raw 56-byte `R` and `s` components, validating both.
    */
   static fromComponents(r, s) {
-    requireFixedBytes(r, ELEMENT_LEN, 'signature R');
-    requireFixedBytes(s, SCALAR_LEN, 'signature s');
+    requireFixedBytes(r, ELEMENT_LEN, 'signature R', Schnorr448Error);
+    requireFixedBytes(s, SCALAR_LEN, 'signature s', Schnorr448Error);
     const combined = new Uint8Array(SIGNATURE_LEN);
     combined.set(r, 0);
     combined.set(s, ELEMENT_LEN);
@@ -69,7 +71,7 @@ export class Signature {
   }
 
   static fromHex(hex) {
-    return Signature.fromBytes(decodeHex(hex, SIGNATURE_LEN, false));
+    return Signature.fromBytes(decodeSchnorrHex(hex, SIGNATURE_LEN, false, decodeHex));
   }
 
   /**
@@ -137,17 +139,17 @@ export class Signature {
 }
 
 export function signSeckeyRawBytes(skBytes, digest, auxRand = null) {
-  requireFixedBytes(skBytes, SCALAR_LEN, 'secret key');
-  requireFixedBytes(digest, DIGEST_LEN, 'digest');
+  requireFixedBytes(skBytes, SCALAR_LEN, 'secret key', Schnorr448Error);
+  requireFixedBytes(digest, DIGEST_LEN, 'digest', Schnorr448Error);
   if (auxRand !== null && auxRand !== undefined) {
-    requireFixedBytes(auxRand, AUX_RAND_LEN, 'auxRand');
+    requireFixedBytes(auxRand, AUX_RAND_LEN, 'auxRand', Schnorr448Error);
   }
 
   const sigBytes = ffi.withScratch((arena) => {
     const outSigPtr = arena.alloc(SIGNATURE_LEN);
-    const skPtr = arena.allocBytes(skBytes, true);
-    const digestPtr = arena.allocBytes(digest);
-    const auxPtr = arena.allocNullableBytes(auxRand, true);
+    const skPtr = arena.writeBytes(skBytes);
+    const digestPtr = arena.writeBytes(digest);
+    const auxPtr = ffi.writeNullableBytes(arena, auxRand);
     const rc = ffi.raw.schnorr448_sign(outSigPtr, skPtr, digestPtr, auxPtr);
     if (rc !== ffi.SCHNORR448_OK) {
       throw Schnorr448Error.fromProtoStatus(rc, false);
@@ -182,7 +184,7 @@ export function verify(pk, digest, sig) {
   if (!(pk instanceof PublicKey)) {
     throw new TypeError('verify expected a PublicKey');
   }
-  requireFixedBytes(digest, DIGEST_LEN, 'digest');
+  requireFixedBytes(digest, DIGEST_LEN, 'digest', Schnorr448Error);
   if (!(sig instanceof Signature)) {
     throw new TypeError('verify expected a Signature');
   }
@@ -190,9 +192,9 @@ export function verify(pk, digest, sig) {
   const pkBytes = pk.toBytes();
   const sigBytes = sig.toBytes();
   const rc = ffi.withScratch((arena) => {
-    const pkPtr = arena.allocBytes(pkBytes);
-    const digestPtr = arena.allocBytes(digest);
-    const sigPtr = arena.allocBytes(sigBytes);
+    const pkPtr = arena.writeBytes(pkBytes);
+    const digestPtr = arena.writeBytes(digest);
+    const sigPtr = arena.writeBytes(sigBytes);
     return ffi.raw.schnorr448_verify(pkPtr, digestPtr, sigPtr);
   });
   if (rc !== ffi.SCHNORR448_OK) {
@@ -205,17 +207,60 @@ export function verify(pk, digest, sig) {
  * a 32-byte `digest` in a single C ABI call.
  */
 export function verifyRaw(pkBytes, digest, sigBytes) {
-  requireFixedBytes(pkBytes, ffi.DECAF448_PUBKEY_LEN, 'public key');
-  requireFixedBytes(digest, DIGEST_LEN, 'digest');
-  requireFixedBytes(sigBytes, SIGNATURE_LEN, 'signature');
+  requireFixedBytes(pkBytes, ffi.DECAF448_PUBKEY_LEN, 'public key', Schnorr448Error);
+  requireFixedBytes(digest, DIGEST_LEN, 'digest', Schnorr448Error);
+  requireFixedBytes(sigBytes, SIGNATURE_LEN, 'signature', Schnorr448Error);
 
   const rc = ffi.withScratch((arena) => {
-    const pkPtr = arena.allocBytes(pkBytes);
-    const digestPtr = arena.allocBytes(digest);
-    const sigPtr = arena.allocBytes(sigBytes);
+    const pkPtr = arena.writeBytes(pkBytes);
+    const digestPtr = arena.writeBytes(digest);
+    const sigPtr = arena.writeBytes(sigBytes);
     return ffi.raw.schnorr448_verify(pkPtr, digestPtr, sigPtr);
   });
   if (rc !== ffi.SCHNORR448_OK) {
     throw Schnorr448Error.fromProtoStatus(rc, true);
   }
 }
+
+// ============================================================================
+// Schnorr Signing & Verification Extensions on `decaf448` Key Types
+// ============================================================================
+
+SecretKey.prototype.sign = function signMethod(digest, auxRand = null) {
+  return sign(this, digest, auxRand);
+};
+
+SecretKey.prototype.signDeterministic = function signDeterministic(digest) {
+  return sign(this, digest, null);
+};
+
+SecretKey.prototype.signHedged = function signHedged(digest, auxRand) {
+  requireFixedBytes(auxRand, AUX_RAND_LEN, 'auxRand', Schnorr448Error);
+  return sign(this, digest, auxRand);
+};
+
+PublicKey.prototype.verify = function verifyMethod(digest, signature) {
+  verify(this, digest, signature);
+};
+
+KeyPair.prototype.sign = function signMethod(digest, auxRand = null) {
+  const sk = this.secretKey();
+  try {
+    return sign(sk, digest, auxRand);
+  } finally {
+    sk.zeroize();
+  }
+};
+
+KeyPair.prototype.signDeterministic = function signDeterministic(digest) {
+  return this.sign(digest, null);
+};
+
+KeyPair.prototype.signHedged = function signHedged(digest, auxRand) {
+  requireFixedBytes(auxRand, AUX_RAND_LEN, 'auxRand', Schnorr448Error);
+  return this.sign(digest, auxRand);
+};
+
+KeyPair.prototype.verify = function verifyMethod(digest, signature) {
+  verify(this.publicKey(), digest, signature);
+};

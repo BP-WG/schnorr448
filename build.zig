@@ -565,6 +565,7 @@ fn ctTarget(b: *std.Build, triple: []const u8, cpu: []const u8) std.Build.Resolv
 const CtObjects = struct {
     decaf: *std.Build.Step.Compile,
     schnorr: *std.Build.Step.Compile,
+    zig_shim: *std.Build.Step.Compile,
 };
 
 fn ctZigLibraries(
@@ -580,6 +581,16 @@ fn ctZigLibraries(
         .optimize = optimize,
         .link_libc = false,
         .code_model = code_model,
+    });
+    const schnorr_mod = b.createModule(.{
+        .root_source_file = b.path("src/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = false,
+        .code_model = code_model,
+        .imports = &.{
+            .{ .name = "decaf448", .module = decaf_mod },
+        },
     });
     const decaf_obj = b.addObject(.{
         .name = "decaf448",
@@ -604,7 +615,20 @@ fn ctZigLibraries(
             },
         }),
     });
-    return .{ .decaf = decaf_obj, .schnorr = schnorr_obj };
+    const zig_shim_obj = b.addObject(.{
+        .name = "schnorr448-zig-shim",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path(ct_dir ++ "/zig_shim.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = false,
+            .code_model = code_model,
+            .imports = &.{
+                .{ .name = "schnorr448", .module = schnorr_mod },
+            },
+        }),
+    });
+    return .{ .decaf = decaf_obj, .schnorr = schnorr_obj, .zig_shim = zig_shim_obj };
 }
 
 const CtContext = struct {
@@ -645,6 +669,7 @@ fn addCtRun(
     mod.addIncludePath(decaf448_dep.path("tools/ct-trace"));
     mod.addObject(objs.decaf);
     mod.addObject(objs.schnorr);
+    mod.addObject(objs.zig_shim);
 
     const harness = b.addExecutable(.{ .name = "ct-harness", .root_module = mod });
     harness.setLinkerScript(decaf448_dep.path(b.fmt("tools/ct-trace/{s}", .{platform.linker_script})));
@@ -721,6 +746,7 @@ fn addCtCheckStep(b: *std.Build, decaf448_dep: *std.Build.Dependency) void {
     const host_objs = ctZigLibraries(b, decaf448_dep, host, .ReleaseFast, .default);
     reference_mod.addObject(host_objs.decaf);
     reference_mod.addObject(host_objs.schnorr);
+    reference_mod.addObject(host_objs.zig_shim);
     const reference = b.addRunArtifact(b.addExecutable(.{ .name = "ct-reference", .root_module = reference_mod }));
     report.addFileArg(reference.captureStdOut(.{}));
 

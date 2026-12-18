@@ -49,6 +49,11 @@ pub const ChainCode = [32]u8;
 pub const ExtendedSecretKey = struct {
     seckey: decaf448.SecretKey,
     chain_code: ChainCode,
+
+    /// Securely wipes both `seckey` and `chain_code` in place.
+    pub fn zeroize(self: *ExtendedSecretKey) void {
+        decaf448.zeroize(std.mem.asBytes(self));
+    }
 };
 
 /// Extended public key pairing a canonical Decaf448 public key with a chain code.
@@ -65,6 +70,12 @@ pub const ExtendedPublicKey = struct {
 pub const DerivedPublicChild = struct {
     xpub: ExtendedPublicKey,
     tweak: decaf448.Tweak,
+
+    /// Securely wipes the derived `tweak` and `chain_code` in place.
+    pub fn zeroize(self: *DerivedPublicChild) void {
+        decaf448.zeroize(&self.xpub.chain_code);
+        decaf448.zeroize(&self.tweak);
+    }
 };
 
 /// Bit 31 mask distinguishing hardened child indices (`>= 0x8000_0000`) from
@@ -99,7 +110,7 @@ pub fn masterFromSeed(seed: []const u8) Error!ExtendedSecretKey {
     if (seed.len < MIN_SEED_LEN) return error.InvalidSeed;
 
     var prk: [32]u8 align(@alignOf(usize)) = MASTER_HMAC.mac(&.{seed});
-    defer hash.wipeAligned(32, &prk);
+    defer decaf448.wipeAligned(32, &prk);
 
     var prk_hmac = hash.HmacState.init(&prk);
     defer prk_hmac.zeroize();
@@ -143,12 +154,14 @@ pub fn deriveChildSecret(parent: ExtendedSecretKey, index: u32) Error!ExtendedSe
     std.mem.writeInt(u32, &idx_be, index, .big);
 
     var prk: [32]u8 align(@alignOf(usize)) = undefined;
-    defer hash.wipeAligned(32, &prk);
+    defer decaf448.wipeAligned(32, &prk);
 
     if (index >= HARDENED_BIT) {
         prk = hash.hmacSha256(&parent.chain_code, &.{ &HARDENED_PREFIX, &parent.seckey, &idx_be });
     } else {
-        const pk = decaf448.Element.scalarMulBase(parent_sk).encode();
+        var pk_elem = decaf448.Element.scalarMulBase(parent_sk);
+        defer pk_elem.zeroize();
+        const pk = pk_elem.encode();
         prk = hash.hmacSha256(&parent.chain_code, &.{ &NORMAL_PREFIX, &pk, &idx_be });
     }
 
@@ -177,14 +190,15 @@ pub fn deriveChildSecret(parent: ExtendedSecretKey, index: u32) Error!ExtendedSe
 /// Wipes `PRK`, `tweak`, and internal tweak scratch bytes via `defer` on all exit paths.
 pub fn deriveChildPublicWithTweak(parent: ExtendedPublicKey, index: u32) Error!DerivedPublicChild {
     if (index >= HARDENED_BIT) return error.HardenedPublicDerivation;
-    const parent_pt = decaf448.Element.decode(parent.pubkey) catch return error.InvalidPublicKey;
+    var parent_pt = decaf448.Element.decode(parent.pubkey) catch return error.InvalidPublicKey;
+    defer parent_pt.zeroize();
     if (parent_pt.isIdentity()) return error.InvalidPublicKey;
 
     var idx_be: [4]u8 = undefined;
     std.mem.writeInt(u32, &idx_be, index, .big);
 
     var prk: [32]u8 align(@alignOf(usize)) = hash.hmacSha256(&parent.chain_code, &.{ &NORMAL_PREFIX, &parent.pubkey, &idx_be });
-    defer hash.wipeAligned(32, &prk);
+    defer decaf448.wipeAligned(32, &prk);
 
     var prk_hmac = hash.HmacState.init(&prk);
     defer prk_hmac.zeroize();
@@ -209,7 +223,7 @@ pub fn deriveChildPublicWithTweak(parent: ExtendedPublicKey, index: u32) Error!D
 /// via `defer std.crypto.secureZero` before returning `xpub`.
 pub fn deriveChildPublic(parent: ExtendedPublicKey, index: u32) Error!ExtendedPublicKey {
     var derived: DerivedPublicChild align(@alignOf(usize)) = try deriveChildPublicWithTweak(parent, index);
-    defer hash.wipeAligned(56, @alignCast(&derived.tweak));
+    defer decaf448.wipeAligned(56, @alignCast(&derived.tweak));
     return derived.xpub;
 }
 
@@ -225,7 +239,10 @@ fn applyTweakSecret(parent_sk: decaf448.Scalar, tweak: decaf448.Scalar) Error!de
 /// Adds `tweak * G` to an already-decoded non-identity public key `parent_pt`,
 /// returning `error.DerivationFailed` on identity cancellation.
 fn applyTweakPublic(parent_pt: decaf448.Element, tweak: decaf448.Scalar) Error!decaf448.PublicKey {
-    const child_pt = parent_pt.add(decaf448.Element.scalarMulBase(tweak));
+    var tweak_pt = decaf448.Element.scalarMulBase(tweak);
+    defer tweak_pt.zeroize();
+    var child_pt = parent_pt.add(tweak_pt);
+    defer child_pt.zeroize();
     if (child_pt.isIdentity()) return error.DerivationFailed;
     return child_pt.encode();
 }

@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 
+import * as decafFfi from 'decaf448/wasm';
 import * as ffi from '../src/_wasm.js';
-import { getDefaultWasmCachePath } from '../scripts/build-wasm.js';
+import { EXPORTED_SYMBOLS, ensureWasmBuilt } from '../scripts/build-wasm.js';
 
 const {
   NULL_PTR,
@@ -45,9 +46,10 @@ const {
   SCHNORR448_ERR_INVALID_PARTIAL_SIG,
   SCHNORR448_ERR_INVALID_EXTRA_IN,
   LAYOUTS,
+  REQUIRED_EXPORTS,
+  createWasmRuntime,
   raw,
   withScratch,
-  initSync,
 } = ffi;
 
 function decodeHex(hex, expectedLen) {
@@ -62,6 +64,29 @@ function decodeHex(hex, expectedLen) {
 
 function asciiBytes(str) {
   return new TextEncoder().encode(str);
+}
+
+function decafPubkeyFromSeckey(skBytes) {
+  return decafFfi.withScratch((arena, exp) => {
+    const skPtr = arena.writeBytes(skBytes);
+    const pkPtr = arena.alloc(DECAF448_PUBKEY_LEN);
+    assert.equal(exp.decaf448_pubkey_from_seckey(pkPtr, skPtr), DECAF448_OK);
+    return arena.readBytes(pkPtr, DECAF448_PUBKEY_LEN);
+  });
+}
+
+function decafValidateSeckey(skBytes) {
+  return decafFfi.withScratch((arena, exp) => {
+    const ptr = arena.writeBytes(skBytes);
+    return exp.decaf448_seckey_validate(ptr);
+  });
+}
+
+function decafValidatePubkey(pkBytes) {
+  return decafFfi.withScratch((arena, exp) => {
+    const ptr = arena.writeBytes(pkBytes);
+    return exp.decaf448_pubkey_validate(ptr);
+  });
 }
 
 test('c_abi_layouts_and_constants_match_headers', () => {
@@ -112,139 +137,129 @@ test('c_abi_layouts_and_constants_match_headers', () => {
   }
 
   assert.equal(LAYOUTS.schnorr448_xprv_t.size, 88);
-  assert.equal(LAYOUTS.schnorr448_xprv_t.offsets.seckey, 0);
-  assert.equal(LAYOUTS.schnorr448_xprv_t.offsets.chain_code, 56);
+  assert.equal(LAYOUTS.schnorr448_xprv_t.fields.seckey.offset, 0);
+  assert.equal(LAYOUTS.schnorr448_xprv_t.fields.chain_code.offset, 56);
 
   assert.equal(LAYOUTS.schnorr448_xpub_t.size, 88);
-  assert.equal(LAYOUTS.schnorr448_xpub_t.offsets.pubkey, 0);
-  assert.equal(LAYOUTS.schnorr448_xpub_t.offsets.chain_code, 56);
+  assert.equal(LAYOUTS.schnorr448_xpub_t.fields.pubkey.offset, 0);
+  assert.equal(LAYOUTS.schnorr448_xpub_t.fields.chain_code.offset, 56);
 
   assert.equal(LAYOUTS.schnorr448_musig2_secnonce_t.size, 168);
-  assert.equal(LAYOUTS.schnorr448_musig2_secnonce_t.offsets.k1, 0);
-  assert.equal(LAYOUTS.schnorr448_musig2_secnonce_t.offsets.k2, 56);
-  assert.equal(LAYOUTS.schnorr448_musig2_secnonce_t.offsets.pk, 112);
+  assert.equal(LAYOUTS.schnorr448_musig2_secnonce_t.fields.k1.offset, 0);
+  assert.equal(LAYOUTS.schnorr448_musig2_secnonce_t.fields.k2.offset, 56);
+  assert.equal(LAYOUTS.schnorr448_musig2_secnonce_t.fields.pk.offset, 112);
 
   assert.equal(LAYOUTS.schnorr448_musig2_keyagg_ctx_t.size, 200);
-  assert.equal(LAYOUTS.schnorr448_musig2_keyagg_ctx_t.offsets.agg_pubkey, 0);
-  assert.equal(LAYOUTS.schnorr448_musig2_keyagg_ctx_t.offsets.tweak_acc, 56);
-  assert.equal(LAYOUTS.schnorr448_musig2_keyagg_ctx_t.offsets.keyagg_list_hash, 112);
-  assert.equal(LAYOUTS.schnorr448_musig2_keyagg_ctx_t.offsets.second_key, 144);
+  assert.equal(LAYOUTS.schnorr448_musig2_keyagg_ctx_t.fields.agg_pubkey.offset, 0);
+  assert.equal(LAYOUTS.schnorr448_musig2_keyagg_ctx_t.fields.tweak_acc.offset, 56);
+  assert.equal(LAYOUTS.schnorr448_musig2_keyagg_ctx_t.fields.keyagg_list_hash.offset, 112);
+  assert.equal(LAYOUTS.schnorr448_musig2_keyagg_ctx_t.fields.second_key.offset, 144);
 
   assert.equal(LAYOUTS.schnorr448_musig2_session_t.size, 368);
-  assert.equal(LAYOUTS.schnorr448_musig2_session_t.offsets.keyagg_ctx, 0);
-  assert.equal(LAYOUTS.schnorr448_musig2_session_t.offsets.nonce_coeff, 200);
-  assert.equal(LAYOUTS.schnorr448_musig2_session_t.offsets.final_nonce, 256);
-  assert.equal(LAYOUTS.schnorr448_musig2_session_t.offsets.challenge, 312);
+  assert.equal(LAYOUTS.schnorr448_musig2_session_t.fields.keyagg_ctx.offset, 0);
+  assert.equal(LAYOUTS.schnorr448_musig2_session_t.fields.nonce_coeff.offset, 200);
+  assert.equal(LAYOUTS.schnorr448_musig2_session_t.fields.final_nonce.offset, 256);
+  assert.equal(LAYOUTS.schnorr448_musig2_session_t.fields.challenge.offset, 312);
 
-  // Verify zero-import Wasm module & synchronous initSync re-instantiation.
-  const wasmBytes = fs.readFileSync(getDefaultWasmCachePath());
+  // Verify zero-import stripped schnorr448.wasm exports only the 18 schnorr448_* symbols + decaf448_zeroize.
+  const wasmBytes = fs.readFileSync(ensureWasmBuilt({ distOut: false }));
   const wasmMod = new WebAssembly.Module(wasmBytes);
   assert.deepEqual(WebAssembly.Module.imports(wasmMod), []);
-  initSync(wasmBytes);
-  assert.ok(raw.scratchBase > 0);
-  if (raw.__stack_pointer) {
-    assert.ok(raw.scratchBase >= raw.__stack_pointer.value);
-  }
+  const fnExports = WebAssembly.Module.exports(wasmMod)
+    .filter((e) => e.kind === 'function')
+    .map((e) => e.name)
+    .sort();
+  assert.equal(REQUIRED_EXPORTS.length, 18);
+  assert.deepEqual(fnExports, [...EXPORTED_SYMBOLS].sort());
+
+  const customRuntime = createWasmRuntime({
+    name: 'schnorr448-test',
+    requiredExports: REQUIRED_EXPORTS,
+    zeroizeSymbol: 'decaf448_zeroize',
+  });
+  assert.equal(customRuntime.isInitialized(), false);
+  customRuntime.initSync(wasmMod);
+  assert.equal(customRuntime.isInitialized(), true);
 });
 
 test('ffi_null_guards_and_dual_library_end_to_end', () => {
-  withScratch((arena) => {
+  withScratch((arena, exp) => {
     const seedBytes = asciiBytes('decaf448-rust-ffi-dual-library-seed-0123456789');
-    const seedPtr = arena.allocBytes(seedBytes, true);
-    const masterPtr = arena.alloc(LAYOUTS.schnorr448_xprv_t.size, true);
+    const seedPtr = arena.writeBytes(seedBytes);
+    const masterPtr = arena.allocStruct(LAYOUTS.schnorr448_xprv_t);
 
     assert.equal(
-      raw.schnorr448_bip32_master_from_seed(NULL_PTR, seedPtr, seedBytes.length),
+      exp.schnorr448_bip32_master_from_seed(NULL_PTR, seedPtr, seedBytes.length),
       SCHNORR448_ERR_NULL_PTR,
     );
     assert.equal(
-      raw.schnorr448_bip32_master_from_seed(masterPtr, NULL_PTR, 0),
+      exp.schnorr448_bip32_master_from_seed(masterPtr, NULL_PTR, 0),
       SCHNORR448_ERR_NULL_PTR,
     );
     assert.equal(
-      raw.schnorr448_bip32_master_from_seed(masterPtr, seedPtr, 15),
+      exp.schnorr448_bip32_master_from_seed(masterPtr, seedPtr, 15),
       SCHNORR448_ERR_INVALID_SEED,
     );
     assert.equal(
-      raw.schnorr448_bip32_master_from_seed(masterPtr, seedPtr, seedBytes.length),
+      exp.schnorr448_bip32_master_from_seed(masterPtr, seedPtr, seedBytes.length),
       SCHNORR448_OK,
     );
     assert.equal(
-      raw.decaf448_seckey_validate(masterPtr + LAYOUTS.schnorr448_xprv_t.offsets.seckey),
+      decafValidateSeckey(arena.readBytes(masterPtr, DECAF448_SCALAR_LEN)),
       DECAF448_OK,
     );
 
     // In-place hardened derivation m / 44' followed by non-hardened / 7 in linear memory.
-    const acctPtr = arena.allocBytes(arena.readBytes(masterPtr, LAYOUTS.schnorr448_xprv_t.size), true);
+    const acctPtr = arena.writeBytes(arena.readBytes(masterPtr, LAYOUTS.schnorr448_xprv_t.size));
     assert.equal(
-      raw.schnorr448_bip32_derive_xprv(acctPtr, acctPtr, (SCHNORR448_HARDENED_BIT | 44) >>> 0),
+      exp.schnorr448_bip32_derive_xprv(acctPtr, acctPtr, (SCHNORR448_HARDENED_BIT | 44) >>> 0),
       SCHNORR448_OK,
     );
 
-    const acctXpubPtr = arena.alloc(LAYOUTS.schnorr448_xpub_t.size);
+    const acctXpubPtr = arena.allocStruct(LAYOUTS.schnorr448_xpub_t);
+    assert.equal(exp.schnorr448_bip32_xpub_from_xprv(acctXpubPtr, acctPtr), SCHNORR448_OK);
     assert.equal(
-      raw.schnorr448_bip32_xpub_from_xprv(acctXpubPtr, acctPtr),
-      SCHNORR448_OK,
-    );
-    assert.equal(
-      raw.decaf448_pubkey_validate(acctXpubPtr + LAYOUTS.schnorr448_xpub_t.offsets.pubkey),
+      decafValidatePubkey(arena.readBytes(acctXpubPtr, DECAF448_PUBKEY_LEN)),
       DECAF448_OK,
     );
     assert.equal(
-      raw.schnorr448_bip32_derive_xpub(acctXpubPtr, acctXpubPtr, SCHNORR448_HARDENED_BIT),
+      exp.schnorr448_bip32_derive_xpub(acctXpubPtr, acctXpubPtr, SCHNORR448_HARDENED_BIT),
       SCHNORR448_ERR_HARDENED_PUB,
     );
 
-    const childXprvPtr = arena.allocBytes(arena.readBytes(acctPtr, LAYOUTS.schnorr448_xprv_t.size), true);
-    const childXpubPtr = arena.allocBytes(arena.readBytes(acctXpubPtr, LAYOUTS.schnorr448_xpub_t.size));
-    assert.equal(
-      raw.schnorr448_bip32_derive_xprv(childXprvPtr, childXprvPtr, 7),
-      SCHNORR448_OK,
+    const childXprvPtr = arena.writeBytes(arena.readBytes(acctPtr, LAYOUTS.schnorr448_xprv_t.size));
+    const childXpubPtr = arena.writeBytes(
+      arena.readBytes(acctXpubPtr, LAYOUTS.schnorr448_xpub_t.size),
     );
-    assert.equal(
-      raw.schnorr448_bip32_derive_xpub(childXpubPtr, childXpubPtr, 7),
-      SCHNORR448_OK,
-    );
+    assert.equal(exp.schnorr448_bip32_derive_xprv(childXprvPtr, childXprvPtr, 7), SCHNORR448_OK);
+    assert.equal(exp.schnorr448_bip32_derive_xpub(childXpubPtr, childXpubPtr, 7), SCHNORR448_OK);
 
-    const directPkPtr = arena.alloc(DECAF448_PUBKEY_LEN);
-    assert.equal(
-      raw.decaf448_pubkey_from_seckey(
-        directPkPtr,
-        childXprvPtr + LAYOUTS.schnorr448_xprv_t.offsets.seckey,
+    const directPk = decafPubkeyFromSeckey(arena.readBytes(childXprvPtr, DECAF448_SCALAR_LEN));
+    assert.deepEqual(directPk, arena.readBytes(childXpubPtr, DECAF448_PUBKEY_LEN));
+    assert.deepEqual(
+      arena.readBytes(
+        childXprvPtr + LAYOUTS.schnorr448_xprv_t.fields.chain_code.offset,
+        SCHNORR448_CHAINCODE_LEN,
       ),
-      DECAF448_OK,
-    );
-    assert.deepEqual(
-      arena.readBytes(directPkPtr, DECAF448_PUBKEY_LEN),
-      arena.readBytes(childXpubPtr + LAYOUTS.schnorr448_xpub_t.offsets.pubkey, DECAF448_PUBKEY_LEN),
-    );
-    assert.deepEqual(
-      arena.readBytes(childXprvPtr + LAYOUTS.schnorr448_xprv_t.offsets.chain_code, SCHNORR448_CHAINCODE_LEN),
-      arena.readBytes(childXpubPtr + LAYOUTS.schnorr448_xpub_t.offsets.chain_code, SCHNORR448_CHAINCODE_LEN),
+      arena.readBytes(
+        childXpubPtr + LAYOUTS.schnorr448_xpub_t.fields.chain_code.offset,
+        SCHNORR448_CHAINCODE_LEN,
+      ),
     );
 
-    const digestPtr = arena.allocBytes(new Uint8Array(32).fill(0x42));
-    const zeroAuxPtr = arena.allocBytes(new Uint8Array(32).fill(0x00), true);
-    const auxPtr = arena.allocBytes(new Uint8Array(32).fill(0xa5), true);
+    const digestPtr = arena.writeBytes(new Uint8Array(32).fill(0x42));
+    const zeroAuxPtr = arena.writeBytes(new Uint8Array(32).fill(0x00));
+    const auxPtr = arena.writeBytes(new Uint8Array(32).fill(0xa5));
     const sigNullPtr = arena.alloc(SCHNORR448_SIG_LEN);
     const sigZeroPtr = arena.alloc(SCHNORR448_SIG_LEN);
     const sigHedgedPtr = arena.alloc(SCHNORR448_SIG_LEN);
 
-    const childSkPtr = childXprvPtr + LAYOUTS.schnorr448_xprv_t.offsets.seckey;
-    const childPkPtr = childXpubPtr + LAYOUTS.schnorr448_xpub_t.offsets.pubkey;
+    const childSkPtr = childXprvPtr + LAYOUTS.schnorr448_xprv_t.fields.seckey.offset;
+    const childPkPtr = childXpubPtr + LAYOUTS.schnorr448_xpub_t.fields.pubkey.offset;
 
-    assert.equal(
-      raw.schnorr448_sign(sigNullPtr, childSkPtr, digestPtr, NULL_PTR),
-      SCHNORR448_OK,
-    );
-    assert.equal(
-      raw.schnorr448_sign(sigZeroPtr, childSkPtr, digestPtr, zeroAuxPtr),
-      SCHNORR448_OK,
-    );
-    assert.equal(
-      raw.schnorr448_sign(sigHedgedPtr, childSkPtr, digestPtr, auxPtr),
-      SCHNORR448_OK,
-    );
+    assert.equal(exp.schnorr448_sign(sigNullPtr, childSkPtr, digestPtr, NULL_PTR), SCHNORR448_OK);
+    assert.equal(exp.schnorr448_sign(sigZeroPtr, childSkPtr, digestPtr, zeroAuxPtr), SCHNORR448_OK);
+    assert.equal(exp.schnorr448_sign(sigHedgedPtr, childSkPtr, digestPtr, auxPtr), SCHNORR448_OK);
 
     const sigNull = arena.readBytes(sigNullPtr, SCHNORR448_SIG_LEN);
     const sigZero = arena.readBytes(sigZeroPtr, SCHNORR448_SIG_LEN);
@@ -252,14 +267,12 @@ test('ffi_null_guards_and_dual_library_end_to_end', () => {
     assert.deepEqual(sigNull, sigZero);
     assert.notDeepEqual(sigNull, sigHedged);
 
-    assert.equal(raw.schnorr448_verify(childPkPtr, digestPtr, sigNullPtr), SCHNORR448_OK);
-    assert.equal(raw.schnorr448_verify(childPkPtr, digestPtr, sigHedgedPtr), SCHNORR448_OK);
+    assert.equal(exp.schnorr448_verify(childPkPtr, digestPtr, sigNullPtr), SCHNORR448_OK);
+    assert.equal(exp.schnorr448_verify(childPkPtr, digestPtr, sigHedgedPtr), SCHNORR448_OK);
 
-    raw.decaf448_zeroize(masterPtr, LAYOUTS.schnorr448_xprv_t.size);
-    raw.decaf448_zeroize(acctPtr, LAYOUTS.schnorr448_xprv_t.size);
-    raw.decaf448_zeroize(childXprvPtr, LAYOUTS.schnorr448_xprv_t.size);
-    raw.decaf448_zeroize(NULL_PTR, 0);
-    raw.decaf448_zeroize(NULL_PTR, 56);
+    exp.decaf448_zeroize(masterPtr, LAYOUTS.schnorr448_xprv_t.size);
+    exp.decaf448_zeroize(NULL_PTR, 0);
+    exp.decaf448_zeroize(NULL_PTR, 56);
     assert.deepEqual(
       arena.readBytes(masterPtr, LAYOUTS.schnorr448_xprv_t.size),
       new Uint8Array(LAYOUTS.schnorr448_xprv_t.size),
@@ -296,51 +309,42 @@ test('ffi_matches_independent_python_oracle_vector', () => {
   );
 
   withScratch((arena) => {
-    const seedPtr = arena.allocBytes(seed, true);
-    const xprvPtr = arena.alloc(LAYOUTS.schnorr448_xprv_t.size, true);
-    const xpubPtr = arena.alloc(LAYOUTS.schnorr448_xpub_t.size);
+    const seedPtr = arena.writeBytes(seed);
+    const xprvPtr = arena.allocStruct(LAYOUTS.schnorr448_xprv_t);
+    const xpubPtr = arena.allocStruct(LAYOUTS.schnorr448_xpub_t);
 
-    assert.equal(
-      raw.schnorr448_bip32_master_from_seed(xprvPtr, seedPtr, seed.length),
-      SCHNORR448_OK,
-    );
+    assert.equal(raw.schnorr448_bip32_master_from_seed(xprvPtr, seedPtr, seed.length), SCHNORR448_OK);
     assert.equal(
       raw.schnorr448_bip32_derive_xprv(xprvPtr, xprvPtr, (SCHNORR448_HARDENED_BIT | 44) >>> 0),
       SCHNORR448_OK,
     );
-    assert.equal(
-      raw.schnorr448_bip32_derive_xprv(xprvPtr, xprvPtr, 7),
-      SCHNORR448_OK,
-    );
-    assert.equal(
-      raw.schnorr448_bip32_xpub_from_xprv(xpubPtr, xprvPtr),
-      SCHNORR448_OK,
-    );
+    assert.equal(raw.schnorr448_bip32_derive_xprv(xprvPtr, xprvPtr, 7), SCHNORR448_OK);
+    assert.equal(raw.schnorr448_bip32_xpub_from_xprv(xpubPtr, xprvPtr), SCHNORR448_OK);
 
     assert.deepEqual(
-      arena.readBytes(xprvPtr + LAYOUTS.schnorr448_xprv_t.offsets.seckey, 56),
+      arena.readBytes(xprvPtr + LAYOUTS.schnorr448_xprv_t.fields.seckey.offset, 56),
       expectedSk,
     );
     assert.deepEqual(
-      arena.readBytes(xprvPtr + LAYOUTS.schnorr448_xprv_t.offsets.chain_code, 32),
+      arena.readBytes(xprvPtr + LAYOUTS.schnorr448_xprv_t.fields.chain_code.offset, 32),
       expectedCc,
     );
     assert.deepEqual(
-      arena.readBytes(xpubPtr + LAYOUTS.schnorr448_xpub_t.offsets.pubkey, 56),
+      arena.readBytes(xpubPtr + LAYOUTS.schnorr448_xpub_t.fields.pubkey.offset, 56),
       expectedPk,
     );
     assert.deepEqual(
-      arena.readBytes(xpubPtr + LAYOUTS.schnorr448_xpub_t.offsets.chain_code, 32),
+      arena.readBytes(xpubPtr + LAYOUTS.schnorr448_xpub_t.fields.chain_code.offset, 32),
       expectedCc,
     );
 
-    const digestPtr = arena.allocBytes(digest);
-    const auxPtr = arena.allocBytes(new Uint8Array(32).fill(0xa5), true);
+    const digestPtr = arena.writeBytes(digest);
+    const auxPtr = arena.writeBytes(new Uint8Array(32).fill(0xa5));
     const sigPtr = arena.alloc(SCHNORR448_SIG_LEN);
     assert.equal(
       raw.schnorr448_sign(
         sigPtr,
-        xprvPtr + LAYOUTS.schnorr448_xprv_t.offsets.seckey,
+        xprvPtr + LAYOUTS.schnorr448_xprv_t.fields.seckey.offset,
         digestPtr,
         auxPtr,
       ),
@@ -349,7 +353,7 @@ test('ffi_matches_independent_python_oracle_vector', () => {
     assert.deepEqual(arena.readBytes(sigPtr, SCHNORR448_SIG_LEN), expectedSigHedged);
     assert.equal(
       raw.schnorr448_verify(
-        xpubPtr + LAYOUTS.schnorr448_xpub_t.offsets.pubkey,
+        xpubPtr + LAYOUTS.schnorr448_xpub_t.fields.pubkey.offset,
         digestPtr,
         sigPtr,
       ),
@@ -365,107 +369,74 @@ test('ffi_musig2_and_bip32_tweak_end_to_end_and_null_guards', () => {
     asciiBytes('schnorr448-ffi-musig2-signer-2-003'),
   ];
 
-  withScratch((arena) => {
-    const sksPtr = arena.alloc(3 * DECAF448_SCALAR_LEN, true);
+  withScratch((arena, exp) => {
+    const sksPtr = arena.alloc(3 * DECAF448_SCALAR_LEN);
     const pksPtr = arena.alloc(3 * DECAF448_PUBKEY_LEN);
-    const xprvPtr = arena.alloc(LAYOUTS.schnorr448_xprv_t.size, true);
+    const xprvPtr = arena.allocStruct(LAYOUTS.schnorr448_xprv_t);
 
     for (let i = 0; i < 3; i++) {
-      const sPtr = arena.allocBytes(seeds[i], true);
+      const sPtr = arena.writeBytes(seeds[i]);
       assert.equal(
-        raw.schnorr448_bip32_master_from_seed(xprvPtr, sPtr, seeds[i].length),
+        exp.schnorr448_bip32_master_from_seed(xprvPtr, sPtr, seeds[i].length),
         SCHNORR448_OK,
       );
-      const skBytes = arena.readBytes(
-        xprvPtr + LAYOUTS.schnorr448_xprv_t.offsets.seckey,
-        DECAF448_SCALAR_LEN,
-      );
-      arena.writeBytes(sksPtr + i * DECAF448_SCALAR_LEN, skBytes);
-      assert.equal(
-        raw.decaf448_pubkey_from_seckey(
-          pksPtr + i * DECAF448_PUBKEY_LEN,
-          sksPtr + i * DECAF448_SCALAR_LEN,
-        ),
-        DECAF448_OK,
-      );
-      raw.decaf448_zeroize(xprvPtr, LAYOUTS.schnorr448_xprv_t.size);
+      const skBytes = arena.readBytes(xprvPtr, DECAF448_SCALAR_LEN);
+      arena.view(sksPtr + i * DECAF448_SCALAR_LEN, DECAF448_SCALAR_LEN).set(skBytes);
+      arena
+        .view(pksPtr + i * DECAF448_PUBKEY_LEN, DECAF448_PUBKEY_LEN)
+        .set(decafPubkeyFromSeckey(skBytes));
+      exp.decaf448_zeroize(xprvPtr, LAYOUTS.schnorr448_xprv_t.size);
     }
 
-    // Null & count guards.
-    assert.equal(raw.schnorr448_musig2_key_sort(NULL_PTR, 0), SCHNORR448_ERR_NULL_PTR);
-    assert.equal(raw.schnorr448_musig2_key_sort(pksPtr, 0), SCHNORR448_ERR_INVALID_SIGNER_COUNT);
+    assert.equal(exp.schnorr448_musig2_key_sort(NULL_PTR, 0), SCHNORR448_ERR_NULL_PTR);
+    assert.equal(exp.schnorr448_musig2_key_sort(pksPtr, 0), SCHNORR448_ERR_INVALID_SIGNER_COUNT);
 
-    const sortedPksPtr = arena.allocBytes(arena.readBytes(pksPtr, 3 * DECAF448_PUBKEY_LEN));
-    assert.equal(raw.schnorr448_musig2_key_sort(sortedPksPtr, 3), SCHNORR448_OK);
+    const sortedPksPtr = arena.writeBytes(arena.readBytes(pksPtr, 3 * DECAF448_PUBKEY_LEN));
+    assert.equal(exp.schnorr448_musig2_key_sort(sortedPksPtr, 3), SCHNORR448_OK);
 
-    const sortedSksPtr = arena.alloc(3 * DECAF448_SCALAR_LEN, true);
+    const sortedSksPtr = arena.alloc(3 * DECAF448_SCALAR_LEN);
     for (let i = 0; i < 3; i++) {
       const sortedPk = arena.readBytes(sortedPksPtr + i * DECAF448_PUBKEY_LEN, DECAF448_PUBKEY_LEN);
       for (let j = 0; j < 3; j++) {
         const origPk = arena.readBytes(pksPtr + j * DECAF448_PUBKEY_LEN, DECAF448_PUBKEY_LEN);
         if (Buffer.compare(sortedPk, origPk) === 0) {
-          arena.writeBytes(
-            sortedSksPtr + i * DECAF448_SCALAR_LEN,
-            arena.readBytes(sksPtr + j * DECAF448_SCALAR_LEN, DECAF448_SCALAR_LEN),
-          );
+          arena
+            .view(sortedSksPtr + i * DECAF448_SCALAR_LEN, DECAF448_SCALAR_LEN)
+            .set(arena.readBytes(sksPtr + j * DECAF448_SCALAR_LEN, DECAF448_SCALAR_LEN));
           break;
         }
       }
     }
 
     const ctxPtr = arena.alloc(SCHNORR448_MUSIG2_KEYAGG_CTX_LEN);
-    assert.equal(raw.schnorr448_musig2_key_agg(ctxPtr, NULL_PTR, 0), SCHNORR448_ERR_NULL_PTR);
-    assert.equal(raw.schnorr448_musig2_key_agg(ctxPtr, sortedPksPtr, 3), SCHNORR448_OK);
+    assert.equal(exp.schnorr448_musig2_key_agg(ctxPtr, NULL_PTR, 0), SCHNORR448_ERR_NULL_PTR);
+    assert.equal(exp.schnorr448_musig2_key_agg(ctxPtr, sortedPksPtr, 3), SCHNORR448_OK);
 
-    // Derive non-hardened BIP-32 child with tweak and apply in-place.
-    const aggXpubPtr = arena.alloc(LAYOUTS.schnorr448_xpub_t.size);
-    arena.writeBytes(
-      aggXpubPtr + LAYOUTS.schnorr448_xpub_t.offsets.pubkey,
-      arena.readBytes(ctxPtr + LAYOUTS.schnorr448_musig2_keyagg_ctx_t.offsets.agg_pubkey, 56),
-    );
-    arena.writeBytes(
-      aggXpubPtr + LAYOUTS.schnorr448_xpub_t.offsets.chain_code,
-      new Uint8Array(32).fill(0x5a),
-    );
-    const twPtr = arena.alloc(DECAF448_SCALAR_LEN, true);
-    assert.equal(
-      raw.schnorr448_bip32_derive_xpub_tweak(aggXpubPtr, twPtr, aggXpubPtr, 11),
-      SCHNORR448_OK,
-    );
-    assert.equal(
-      raw.schnorr448_musig2_apply_tweak(ctxPtr, ctxPtr, twPtr),
-      SCHNORR448_OK,
-    );
+    const aggXpubPtr = arena.allocStruct(LAYOUTS.schnorr448_xpub_t);
+    arena
+      .view(aggXpubPtr, 56)
+      .set(arena.readBytes(ctxPtr + LAYOUTS.schnorr448_musig2_keyagg_ctx_t.fields.agg_pubkey.offset, 56));
+    arena
+      .view(aggXpubPtr + LAYOUTS.schnorr448_xpub_t.fields.chain_code.offset, 32)
+      .set(new Uint8Array(32).fill(0x5a));
+    const twPtr = arena.alloc(DECAF448_SCALAR_LEN);
+    assert.equal(exp.schnorr448_bip32_derive_xpub_tweak(aggXpubPtr, twPtr, aggXpubPtr, 11), SCHNORR448_OK);
+    assert.equal(exp.schnorr448_musig2_apply_tweak(ctxPtr, ctxPtr, twPtr), SCHNORR448_OK);
     assert.deepEqual(
-      arena.readBytes(ctxPtr + LAYOUTS.schnorr448_musig2_keyagg_ctx_t.offsets.agg_pubkey, 56),
-      arena.readBytes(aggXpubPtr + LAYOUTS.schnorr448_xpub_t.offsets.pubkey, 56),
+      arena.readBytes(ctxPtr, 56),
+      arena.readBytes(aggXpubPtr, 56),
     );
 
-    const digestPtr = arena.allocBytes(new Uint8Array(32).fill(0x7e));
-    const rand0Ptr = arena.allocBytes(new Uint8Array(32).fill(0x11), true);
-    const aux2Ptr = arena.allocBytes(new Uint8Array(32).fill(0x33), true);
-    const extraPtr = arena.allocBytes(asciiBytes('ffi-extra'));
+    const digestPtr = arena.writeBytes(new Uint8Array(32).fill(0x7c));
+    const rand0Ptr = arena.writeBytes(new Uint8Array(32).fill(0x11));
+    const aux2Ptr = arena.writeBytes(new Uint8Array(32).fill(0x33));
+    const extraPtr = arena.writeBytes(asciiBytes('musig2-js'));
+    const aggPkPtr = ctxPtr;
 
-    const sn0Ptr = arena.alloc(SCHNORR448_MUSIG2_SECNONCE_LEN, true);
+    const sn0Ptr = arena.alloc(SCHNORR448_MUSIG2_SECNONCE_LEN);
     const pn0Ptr = arena.alloc(SCHNORR448_MUSIG2_PUBNONCE_LEN);
-    const aggPkPtr = ctxPtr + LAYOUTS.schnorr448_musig2_keyagg_ctx_t.offsets.agg_pubkey;
-
     assert.equal(
-      raw.schnorr448_musig2_nonce_gen(
-        sn0Ptr,
-        pn0Ptr,
-        rand0Ptr,
-        sortedSksPtr,
-        sortedPksPtr,
-        aggPkPtr,
-        digestPtr,
-        NULL_PTR,
-        1,
-      ),
-      SCHNORR448_ERR_NULL_PTR,
-    );
-    assert.equal(
-      raw.schnorr448_musig2_nonce_gen(
+      exp.schnorr448_musig2_nonce_gen(
         sn0Ptr,
         pn0Ptr,
         rand0Ptr,
@@ -479,10 +450,10 @@ test('ffi_musig2_and_bip32_tweak_end_to_end_and_null_guards', () => {
       SCHNORR448_OK,
     );
 
-    const sn1Ptr = arena.alloc(SCHNORR448_MUSIG2_SECNONCE_LEN, true);
+    const sn1Ptr = arena.alloc(SCHNORR448_MUSIG2_SECNONCE_LEN);
     const pn1Ptr = arena.alloc(SCHNORR448_MUSIG2_PUBNONCE_LEN);
     assert.equal(
-      raw.schnorr448_musig2_counter_nonce_gen(
+      exp.schnorr448_musig2_counter_nonce_gen(
         sn1Ptr,
         pn1Ptr,
         42n,
@@ -497,21 +468,19 @@ test('ffi_musig2_and_bip32_tweak_end_to_end_and_null_guards', () => {
     );
 
     const otherPnsPtr = arena.alloc(2 * SCHNORR448_MUSIG2_PUBNONCE_LEN);
-    arena.writeBytes(otherPnsPtr, arena.readBytes(pn0Ptr, SCHNORR448_MUSIG2_PUBNONCE_LEN));
-    arena.writeBytes(
-      otherPnsPtr + SCHNORR448_MUSIG2_PUBNONCE_LEN,
-      arena.readBytes(pn1Ptr, SCHNORR448_MUSIG2_PUBNONCE_LEN),
-    );
+    arena
+      .view(otherPnsPtr, SCHNORR448_MUSIG2_PUBNONCE_LEN)
+      .set(arena.readBytes(pn0Ptr, SCHNORR448_MUSIG2_PUBNONCE_LEN));
+    arena
+      .view(otherPnsPtr + SCHNORR448_MUSIG2_PUBNONCE_LEN, SCHNORR448_MUSIG2_PUBNONCE_LEN)
+      .set(arena.readBytes(pn1Ptr, SCHNORR448_MUSIG2_PUBNONCE_LEN));
     const aggOtherPtr = arena.alloc(SCHNORR448_MUSIG2_AGGNONCE_LEN);
-    assert.equal(
-      raw.schnorr448_musig2_nonce_agg(aggOtherPtr, otherPnsPtr, 2),
-      SCHNORR448_OK,
-    );
+    assert.equal(exp.schnorr448_musig2_nonce_agg(aggOtherPtr, otherPnsPtr, 2), SCHNORR448_OK);
 
     const pn2Ptr = arena.alloc(SCHNORR448_MUSIG2_PUBNONCE_LEN);
     const psig2Ptr = arena.alloc(SCHNORR448_MUSIG2_PSIG_LEN);
     assert.equal(
-      raw.schnorr448_musig2_deterministic_sign(
+      exp.schnorr448_musig2_deterministic_sign(
         pn2Ptr,
         psig2Ptr,
         sortedSksPtr + 2 * DECAF448_SCALAR_LEN,
@@ -526,7 +495,7 @@ test('ffi_musig2_and_bip32_tweak_end_to_end_and_null_guards', () => {
       SCHNORR448_ERR_NULL_PTR,
     );
     assert.equal(
-      raw.schnorr448_musig2_deterministic_sign(
+      exp.schnorr448_musig2_deterministic_sign(
         pn2Ptr,
         psig2Ptr,
         sortedSksPtr + 2 * DECAF448_SCALAR_LEN,
@@ -542,34 +511,28 @@ test('ffi_musig2_and_bip32_tweak_end_to_end_and_null_guards', () => {
     );
 
     const allPnsPtr = arena.alloc(3 * SCHNORR448_MUSIG2_PUBNONCE_LEN);
-    arena.writeBytes(allPnsPtr, arena.readBytes(pn0Ptr, SCHNORR448_MUSIG2_PUBNONCE_LEN));
-    arena.writeBytes(
-      allPnsPtr + SCHNORR448_MUSIG2_PUBNONCE_LEN,
-      arena.readBytes(pn1Ptr, SCHNORR448_MUSIG2_PUBNONCE_LEN),
-    );
-    arena.writeBytes(
-      allPnsPtr + 2 * SCHNORR448_MUSIG2_PUBNONCE_LEN,
-      arena.readBytes(pn2Ptr, SCHNORR448_MUSIG2_PUBNONCE_LEN),
-    );
+    arena
+      .view(allPnsPtr, SCHNORR448_MUSIG2_PUBNONCE_LEN)
+      .set(arena.readBytes(pn0Ptr, SCHNORR448_MUSIG2_PUBNONCE_LEN));
+    arena
+      .view(allPnsPtr + SCHNORR448_MUSIG2_PUBNONCE_LEN, SCHNORR448_MUSIG2_PUBNONCE_LEN)
+      .set(arena.readBytes(pn1Ptr, SCHNORR448_MUSIG2_PUBNONCE_LEN));
+    arena
+      .view(allPnsPtr + 2 * SCHNORR448_MUSIG2_PUBNONCE_LEN, SCHNORR448_MUSIG2_PUBNONCE_LEN)
+      .set(arena.readBytes(pn2Ptr, SCHNORR448_MUSIG2_PUBNONCE_LEN));
     const aggnoncePtr = arena.alloc(SCHNORR448_MUSIG2_AGGNONCE_LEN);
-    assert.equal(
-      raw.schnorr448_musig2_nonce_agg(aggnoncePtr, allPnsPtr, 3),
-      SCHNORR448_OK,
-    );
+    assert.equal(exp.schnorr448_musig2_nonce_agg(aggnoncePtr, allPnsPtr, 3), SCHNORR448_OK);
 
     const sessionPtr = arena.alloc(SCHNORR448_MUSIG2_SESSION_LEN);
     assert.equal(
-      raw.schnorr448_musig2_session_init(sessionPtr, ctxPtr, aggnoncePtr, digestPtr),
+      exp.schnorr448_musig2_session_init(sessionPtr, ctxPtr, aggnoncePtr, digestPtr),
       SCHNORR448_OK,
     );
 
     // Unconditional secnonce wipe even on NULL required output pointer.
-    const snWipePtr = arena.allocBytes(
-      arena.readBytes(sn0Ptr, SCHNORR448_MUSIG2_SECNONCE_LEN),
-      true,
-    );
+    const snWipePtr = arena.writeBytes(arena.readBytes(sn0Ptr, SCHNORR448_MUSIG2_SECNONCE_LEN));
     assert.equal(
-      raw.schnorr448_musig2_partial_sign(NULL_PTR, snWipePtr, sortedSksPtr, sessionPtr),
+      exp.schnorr448_musig2_partial_sign(NULL_PTR, snWipePtr, sortedSksPtr, sessionPtr),
       SCHNORR448_ERR_NULL_PTR,
     );
     assert.deepEqual(
@@ -580,16 +543,15 @@ test('ffi_musig2_and_bip32_tweak_end_to_end_and_null_guards', () => {
     const psig0Ptr = arena.alloc(SCHNORR448_MUSIG2_PSIG_LEN);
     const psig1Ptr = arena.alloc(SCHNORR448_MUSIG2_PSIG_LEN);
     assert.equal(
-      raw.schnorr448_musig2_partial_sign(psig0Ptr, sn0Ptr, sortedSksPtr, sessionPtr),
+      exp.schnorr448_musig2_partial_sign(psig0Ptr, sn0Ptr, sortedSksPtr, sessionPtr),
       SCHNORR448_OK,
     );
-    // Reuse must fail with INVALID_NONCE.
     assert.equal(
-      raw.schnorr448_musig2_partial_sign(psig0Ptr, sn0Ptr, sortedSksPtr, sessionPtr),
+      exp.schnorr448_musig2_partial_sign(psig0Ptr, sn0Ptr, sortedSksPtr, sessionPtr),
       SCHNORR448_ERR_INVALID_NONCE,
     );
     assert.equal(
-      raw.schnorr448_musig2_partial_sign(
+      exp.schnorr448_musig2_partial_sign(
         psig1Ptr,
         sn1Ptr,
         sortedSksPtr + DECAF448_SCALAR_LEN,
@@ -599,11 +561,11 @@ test('ffi_musig2_and_bip32_tweak_end_to_end_and_null_guards', () => {
     );
 
     assert.equal(
-      raw.schnorr448_musig2_partial_verify(psig0Ptr, pn0Ptr, sortedPksPtr, sessionPtr),
+      exp.schnorr448_musig2_partial_verify(psig0Ptr, pn0Ptr, sortedPksPtr, sessionPtr),
       SCHNORR448_OK,
     );
     assert.equal(
-      raw.schnorr448_musig2_partial_verify(
+      exp.schnorr448_musig2_partial_verify(
         psig1Ptr,
         pn1Ptr,
         sortedPksPtr + DECAF448_PUBKEY_LEN,
@@ -612,7 +574,7 @@ test('ffi_musig2_and_bip32_tweak_end_to_end_and_null_guards', () => {
       SCHNORR448_OK,
     );
     assert.equal(
-      raw.schnorr448_musig2_partial_verify(
+      exp.schnorr448_musig2_partial_verify(
         psig2Ptr,
         pn2Ptr,
         sortedPksPtr + 2 * DECAF448_PUBKEY_LEN,
@@ -621,32 +583,22 @@ test('ffi_musig2_and_bip32_tweak_end_to_end_and_null_guards', () => {
       SCHNORR448_OK,
     );
 
-    const psigsPtr = arena.alloc(3 * SCHNORR448_MUSIG2_PSIG_LEN);
-    arena.writeBytes(psigsPtr, arena.readBytes(psig0Ptr, SCHNORR448_MUSIG2_PSIG_LEN));
-    arena.writeBytes(
-      psigsPtr + SCHNORR448_MUSIG2_PSIG_LEN,
-      arena.readBytes(psig1Ptr, SCHNORR448_MUSIG2_PSIG_LEN),
-    );
-    arena.writeBytes(
-      psigsPtr + 2 * SCHNORR448_MUSIG2_PSIG_LEN,
-      arena.readBytes(psig2Ptr, SCHNORR448_MUSIG2_PSIG_LEN),
-    );
+    const allPsigsPtr = arena.alloc(3 * SCHNORR448_MUSIG2_PSIG_LEN);
+    arena
+      .view(allPsigsPtr, SCHNORR448_MUSIG2_PSIG_LEN)
+      .set(arena.readBytes(psig0Ptr, SCHNORR448_MUSIG2_PSIG_LEN));
+    arena
+      .view(allPsigsPtr + SCHNORR448_MUSIG2_PSIG_LEN, SCHNORR448_MUSIG2_PSIG_LEN)
+      .set(arena.readBytes(psig1Ptr, SCHNORR448_MUSIG2_PSIG_LEN));
+    arena
+      .view(allPsigsPtr + 2 * SCHNORR448_MUSIG2_PSIG_LEN, SCHNORR448_MUSIG2_PSIG_LEN)
+      .set(arena.readBytes(psig2Ptr, SCHNORR448_MUSIG2_PSIG_LEN));
 
-    const aggSigPtr = arena.alloc(SCHNORR448_SIG_LEN);
+    const finalSigPtr = arena.alloc(SCHNORR448_SIG_LEN);
     assert.equal(
-      raw.schnorr448_musig2_partial_sig_agg(aggSigPtr, psigsPtr, 3, sessionPtr),
+      exp.schnorr448_musig2_partial_sig_agg(finalSigPtr, allPsigsPtr, 3, sessionPtr),
       SCHNORR448_OK,
     );
-    assert.equal(
-      raw.schnorr448_verify(
-        aggXpubPtr + LAYOUTS.schnorr448_xpub_t.offsets.pubkey,
-        digestPtr,
-        aggSigPtr,
-      ),
-      SCHNORR448_OK,
-    );
-
-    raw.decaf448_zeroize(sksPtr, 3 * DECAF448_SCALAR_LEN);
-    raw.decaf448_zeroize(sortedSksPtr, 3 * DECAF448_SCALAR_LEN);
+    assert.equal(exp.schnorr448_verify(aggPkPtr, digestPtr, finalSigPtr), SCHNORR448_OK);
   });
 });

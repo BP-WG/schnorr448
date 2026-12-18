@@ -215,7 +215,8 @@ noinline fn elemScalarMulBaseInto(out: *decaf448.Element, s: *const decaf448.Sca
 }
 
 noinline fn elemScalarMulBaseEncode(out: *[56]u8, s: *const decaf448.Scalar) void {
-    const pt = decaf448.Element.scalarMulBase(s.*);
+    var pt = decaf448.Element.scalarMulBase(s.*);
+    defer pt.zeroize();
     out.* = pt.encode();
 }
 
@@ -286,7 +287,7 @@ noinline fn validateSessionInto(out: *ParsedSession, session: *const Session) Er
 /// without secret-dependent branches (selecting `Scalar.one` when
 /// `pk == ctx.second_key`, else `expandTaggedToScalar(musig_keyagg_coeff, L || pk)`).
 noinline fn keyAggCoeff(ctx: *const KeyAggContext, pk: *const decaf448.PublicKey) decaf448.Scalar {
-    const is_second = hash.ctEql56(pk, &ctx.second_key);
+    const is_second = decaf448.ctEql56Bit(pk, &ctx.second_key);
 
     var hashed = hash.expandTaggedToScalar(
         hash.tags.musig_keyagg_coeff,
@@ -294,14 +295,7 @@ noinline fn keyAggCoeff(ctx: *const KeyAggContext, pk: *const decaf448.PublicKey
     );
     defer hashed.zeroize();
 
-    var h_bytes: [56]u8 align(@alignOf(usize)) = hashed.toBytes();
-    defer hash.wipeAligned(56, &h_bytes);
-
-    const one_bytes = decaf448.Scalar.one.toBytes();
-    var selected: [56]u8 align(@alignOf(usize)) = hash.ctSelect56(&h_bytes, &one_bytes, is_second);
-    defer hash.wipeAligned(56, &selected);
-
-    return decaf448.Scalar.fromBytesCanonical(selected) catch unreachable;
+    return decaf448.Scalar.ctSelect(hashed, decaf448.Scalar.one, is_second);
 }
 
 // ============================================================================
@@ -309,7 +303,7 @@ noinline fn keyAggCoeff(ctx: *const KeyAggContext, pk: *const decaf448.PublicKey
 // ============================================================================
 
 /// Sorts `pubkeys` in-place in ascending lexicographical byte order (BIP-0327 `KeySort`)
-/// in constant time using Batcher's non-recursive odd-even merge sort.
+/// in constant time via `decaf448.sortPublicKeys` (Batcher's non-recursive odd-even merge sort).
 ///
 /// Zero heap allocation, zero recursion; loop bounds and memory addresses
 /// depend strictly on `pubkeys.len`, never on public-key bytes. Returns
@@ -318,29 +312,7 @@ pub fn sortPubkeys(pubkeys: []decaf448.PublicKey) Error!void {
     if (pubkeys.len == 0 or pubkeys.len > std.math.maxInt(u32)) {
         return error.InvalidSignerCount;
     }
-    const n = pubkeys.len;
-    if (n < 2) return;
-
-    // Knuth TAOCP Vol. 3, §5.2.2 Algorithm M (Batcher's odd-even merge sort).
-    const top_bit: usize = @as(usize, 1) << @intCast(@bitSizeOf(usize) - 1 - @clz(n - 1));
-    var p: usize = top_bit;
-    while (p > 0) : (p >>= 1) {
-        var q: usize = top_bit;
-        var r: usize = 0;
-        var d: usize = p;
-        while (true) {
-            for (0..n - d) |i| {
-                if ((i & p) == r) {
-                    const swap = hash.ctLessThan56(&pubkeys[i + d], &pubkeys[i]);
-                    hash.ctCondSwap56(&pubkeys[i], &pubkeys[i + d], swap);
-                }
-            }
-            if (q == p) break;
-            d = q - p;
-            q >>= 1;
-            r = p;
-        }
-    }
+    decaf448.sortPublicKeys(pubkeys);
 }
 
 /// Non-interactively aggregates `pubkeys` into a cached `KeyAggContext` using
@@ -505,7 +477,9 @@ noinline fn verifyPartialEquation(
     p: *const decaf448.Element,
 ) bool {
     var r1: decaf448.Element = undefined;
+    defer r1.zeroize();
     var r2: decaf448.Element = undefined;
+    defer r2.zeroize();
     elemScalarMulBaseInto(&r1, k1);
     elemScalarMulBaseInto(&r2, k2);
     return verifyEquationPoints(s, &r1, &r2, b, ea, p);
@@ -599,9 +573,9 @@ noinline fn pubkeyInList(
 ) bool {
     var found: u32 = 0;
     for (pubkeys) |*entry| {
-        found |= hash.ctEql56(pk, entry);
+        found |= decaf448.ctEql56Bit(pk, entry);
     }
-    return hash.ctBarrierU32(found) != 0;
+    return decaf448.ctBarrierU32(found) != 0;
 }
 
 /// Aggregates `pubkeys` and sequentially applies `tweaks` into `out` in a single
@@ -624,9 +598,9 @@ noinline fn buildKeyAggContextInto(
     var second_key: [56]u8 = @splat(0);
     var have_second: u1 = 0;
     for (pubkeys[1..]) |*pk| {
-        const is_distinct: u1 = hash.ctEql56(pk, &pubkeys[0]) ^ 1;
+        const is_distinct: u1 = decaf448.ctEql56Bit(pk, &pubkeys[0]) ^ 1;
         const take: u1 = is_distinct & (have_second ^ 1);
-        second_key = hash.ctSelect56(&second_key, pk, take);
+        second_key = decaf448.ctSelect56(&second_key, pk, take);
         have_second |= take;
     }
 
@@ -639,7 +613,7 @@ noinline fn buildKeyAggContextInto(
     var p: decaf448.Element = undefined;
     for (pubkeys) |*pk| {
         if (!elemDecodeInto(&p, pk, false)) return error.InvalidPublicKey;
-        if (hash.ctEql56(pk, &second_key) == 0) {
+        if (decaf448.ctEql56Bit(pk, &second_key) == 0) {
             const a = hash.expandTaggedToScalar(
                 hash.tags.musig_keyagg_coeff,
                 &.{ &keyagg_list_hash, pk },
@@ -792,13 +766,13 @@ pub const raw = struct {
         if (extra.len > std.math.maxInt(u32)) return error.InvalidExtraInput;
 
         var rand_buf: [56]u8 align(@alignOf(usize)) = @splat(0);
-        defer hash.wipeAligned(56, &rand_buf);
+        defer decaf448.wipeAligned(56, &rand_buf);
         var rand_len_byte: [1]u8 = undefined;
         var rand_slice: []const u8 = undefined;
 
         if (sk) |sk_ptr| {
             var mask: [56]u8 align(@alignOf(usize)) = hash.expandTagged56(hash.tags.musig_aux, &.{session_rand});
-            defer hash.wipeAligned(56, &mask);
+            defer decaf448.wipeAligned(56, &mask);
             for (0..56) |i| {
                 rand_buf[i] = sk_ptr[i] ^ mask[i];
             }
@@ -861,7 +835,7 @@ pub const raw = struct {
         extra_in: ?[]const u8,
     ) Error!void {
         var session_rand: SessionRand align(@alignOf(usize)) = @splat(0);
-        defer hash.wipeAligned(32, &session_rand);
+        defer decaf448.wipeAligned(32, &session_rand);
         std.mem.writeInt(u64, session_rand[24..32], counter, .big);
 
         return nonceGenInto(
@@ -947,7 +921,7 @@ pub const raw = struct {
         // Copy to a defer-wiped local and immediately wipe the caller's SecNonce
         // so accidental reuse fails deterministically even after an error return.
         var sn: SecNonce align(@alignOf(usize)) = secnonce.*;
-        defer hash.wipeAligned(@sizeOf(SecNonce), @ptrCast(&sn));
+        defer decaf448.wipeAligned(@sizeOf(SecNonce), @ptrCast(&sn));
         secnonce.zeroize();
 
         var parsed: ParsedSession = undefined;
@@ -967,10 +941,11 @@ pub const raw = struct {
         if (x.isZero()) return error.InvalidSecretKey;
 
         var p: decaf448.Element = undefined;
+        defer p.zeroize();
         var pk: decaf448.PublicKey = undefined;
         elemScalarMulBaseInto(&p, &x);
         elemEncodeInto(&pk, &p);
-        if (hash.ctEql56(&pk, &sn.pk) == 0) {
+        if (decaf448.ctEql56Bit(&pk, &sn.pk) == 0) {
             return error.InvalidNonce;
         }
 
@@ -1048,13 +1023,14 @@ pub const raw = struct {
     ) Error!void {
         var keyagg_ctx: KeyAggContext align(@alignOf(usize)) = undefined;
         try buildKeyAggContextInto(&keyagg_ctx, pubkeys, tweaks);
-        defer hash.wipeAligned(56, @alignCast(&keyagg_ctx.tweak_acc));
+        defer decaf448.wipeAligned(56, @alignCast(&keyagg_ctx.tweak_acc));
 
         var x = decaf448.Scalar.fromBytesCanonical(sk.*) catch return error.InvalidSecretKey;
         defer x.zeroize();
         if (x.isZero()) return error.InvalidSecretKey;
 
         var p: decaf448.Element = undefined;
+        defer p.zeroize();
         var pk: decaf448.PublicKey = undefined;
         elemScalarMulBaseInto(&p, &x);
         elemEncodeInto(&pk, &p);
@@ -1069,13 +1045,13 @@ pub const raw = struct {
         if (!elemDecodeInto(&r_agg2, aggothernonce[56..112], true)) return error.InvalidNonce;
 
         var effective_aux: schnorr.AuxRand align(@alignOf(usize)) = if (aux_rand) |ptr| ptr.* else @splat(0);
-        defer hash.wipeAligned(32, &effective_aux);
+        defer decaf448.wipeAligned(32, &effective_aux);
 
         var mask: [56]u8 align(@alignOf(usize)) = hash.expandTagged56(hash.tags.musig_aux, &.{&effective_aux});
-        defer hash.wipeAligned(56, &mask);
+        defer decaf448.wipeAligned(56, &mask);
 
         var masked_sk: [56]u8 align(@alignOf(usize)) = undefined;
-        defer hash.wipeAligned(56, &masked_sk);
+        defer decaf448.wipeAligned(56, &masked_sk);
         for (0..56) |i| {
             masked_sk[i] = sk[i] ^ mask[i];
         }
@@ -1093,7 +1069,9 @@ pub const raw = struct {
         if (k1.isZero() or k2.isZero()) return error.DerivationFailed;
 
         var r1: decaf448.Element = undefined;
+        defer r1.zeroize();
         var r2: decaf448.Element = undefined;
+        defer r2.zeroize();
         var staged_pubnonce: PubNonce = undefined;
         var aggnonce: AggNonce = undefined;
 

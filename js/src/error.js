@@ -1,11 +1,11 @@
+import { Decaf448Error, ErrorCode as DecafErrorCode } from 'decaf448';
 import * as ffi from './_wasm.js';
 
 /**
- * Enumeration of all 18 error codes thrown by `Schnorr448Error`.
+ * Enumeration of all 18 error codes across `Decaf448Error` and `Schnorr448Error`.
  */
 export const ErrorCode = Object.freeze({
-  INVALID_SECRET_KEY: 'INVALID_SECRET_KEY',
-  INVALID_PUBLIC_KEY: 'INVALID_PUBLIC_KEY',
+  ...DecafErrorCode,
   INVALID_SIGNATURE: 'INVALID_SIGNATURE',
   VERIFICATION_FAILED: 'VERIFICATION_FAILED',
   INVALID_SEED: 'INVALID_SEED',
@@ -16,11 +16,6 @@ export const ErrorCode = Object.freeze({
   INVALID_CONTEXT: 'INVALID_CONTEXT',
   INVALID_PARTIAL_SIG: 'INVALID_PARTIAL_SIG',
   INVALID_EXTRA_INPUT: 'INVALID_EXTRA_INPUT',
-  INVALID_TWEAK: 'INVALID_TWEAK',
-  INVALID_SCALAR: 'INVALID_SCALAR',
-  INVALID_ELEMENT: 'INVALID_ELEMENT',
-  INVALID_LENGTH: 'INVALID_LENGTH',
-  INVALID_HEX: 'INVALID_HEX',
   INVALID_CHILD_INDEX: 'INVALID_CHILD_INDEX',
 });
 
@@ -56,37 +51,33 @@ const DEFAULT_MESSAGES = Object.freeze({
 });
 
 /**
- * Structured error thrown by Decaf448 key, Schnorr signature, BIP-32, and MuSig2* operations.
+ * Structured error thrown by Schnorr signature, BIP-32, and MuSig2* operations.
+ * Extends `Decaf448Error` so callers can catch `Decaf448Error` uniformly across
+ * both core group/key operations and higher-level protocol operations.
  */
-export class Schnorr448Error extends Error {
+export class Schnorr448Error extends Decaf448Error {
   /**
    * @param {string} code
-   * @param {{ message?: string, expected?: number, actual?: number }} [details]
+   * @param {string | { message?: string, expected?: number, actual?: number }} [messageOrDetails]
+   * @param {{ expected?: number, actual?: number }} [extraDetails]
    */
-  constructor(code, details = undefined) {
-    const expected = details?.expected;
-    const actual = details?.actual;
+  constructor(code, messageOrDetails = undefined, extraDetails = undefined) {
+    let customMessage;
+    let expected = extraDetails?.expected;
+    let actual = extraDetails?.actual;
+    if (typeof messageOrDetails === 'string') {
+      customMessage = messageOrDetails;
+    } else if (messageOrDetails && typeof messageOrDetails === 'object') {
+      customMessage = messageOrDetails.message;
+      expected = messageOrDetails.expected ?? expected;
+      actual = messageOrDetails.actual ?? actual;
+    }
     const message =
-      details?.message ??
+      customMessage ??
       (code === ErrorCode.INVALID_LENGTH
         ? `expected ${expected} bytes, got ${actual}`
         : DEFAULT_MESSAGES[code] ?? `schnorr448 error (${code})`);
-    super(message);
-    this.name = 'Schnorr448Error';
-    this.code = code;
-    if (expected !== undefined) {
-      this.expected = expected;
-    }
-    if (actual !== undefined) {
-      this.actual = actual;
-    }
-  }
-
-  /**
-   * Constructs an `INVALID_LENGTH` error carrying `.expected` and `.actual`.
-   */
-  static invalidLength(expected, actual) {
-    return new Schnorr448Error(ErrorCode.INVALID_LENGTH, { expected, actual });
+    super(code, message, { expected, actual });
   }
 
   /**
@@ -127,5 +118,28 @@ export class Schnorr448Error extends Error {
       default:
         throw new Error(`unexpected C ABI status code: ${rc}`);
     }
+  }
+}
+
+export function decodeSchnorrHex(str, expectedByteLen = undefined, wipeOnErr = false, decodeFn) {
+  try {
+    return decodeFn(str, expectedByteLen, wipeOnErr);
+  } catch (err) {
+    if (err instanceof Decaf448Error && !(err instanceof Schnorr448Error)) {
+      throw new Schnorr448Error(err.code, err.message, {
+        expected: err.expected,
+        actual: err.actual,
+      });
+    }
+    throw err;
+  }
+}
+
+export function isValid(validateFn, bytes) {
+  try {
+    validateFn(bytes);
+    return true;
+  } catch {
+    return false;
   }
 }

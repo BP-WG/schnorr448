@@ -31,7 +31,6 @@
 
 const std = @import("std");
 const decaf448 = @import("decaf448");
-const hash = @import("hash.zig");
 const root = @import("root.zig");
 const musig2 = @import("musig2.zig");
 
@@ -275,7 +274,7 @@ pub export fn schnorr448_sign(
     const digest_ptr = digest orelse return SCHNORR448_ERR_NULL_PTR;
 
     var aux_buf: root.AuxRand align(@alignOf(usize)) = @splat(0);
-    defer hash.wipeAligned(32, &aux_buf);
+    defer decaf448.wipeAligned(32, &aux_buf);
     const aux_arg: ?root.AuxRand = if (aux_rand) |ptr| blk: {
         aux_buf = ptr.bytes;
         break :blk aux_buf;
@@ -324,7 +323,7 @@ pub export fn schnorr448_bip32_master_from_seed(
     var staged: root.ExtendedSecretKey align(@alignOf(usize)) = root.masterFromSeed(seed_ptr[0..seed_len]) catch |err| {
         return statusFromError(err);
     };
-    defer hash.wipeAligned(@sizeOf(root.ExtendedSecretKey), @ptrCast(&staged));
+    defer decaf448.wipeAligned(@sizeOf(root.ExtendedSecretKey), @ptrCast(&staged));
 
     out_ptr.seckey.bytes = staged.seckey;
     out_ptr.chain_code.bytes = staged.chain_code;
@@ -345,12 +344,12 @@ pub export fn schnorr448_bip32_xpub_from_xprv(
         .seckey = xprv_ptr.seckey.bytes,
         .chain_code = xprv_ptr.chain_code.bytes,
     };
-    defer hash.wipeAligned(@sizeOf(root.ExtendedSecretKey), @ptrCast(&in_xprv));
+    defer decaf448.wipeAligned(@sizeOf(root.ExtendedSecretKey), @ptrCast(&in_xprv));
 
     var staged: root.ExtendedPublicKey align(@alignOf(usize)) = root.toExtendedPublic(in_xprv) catch |err| {
         return statusFromError(err);
     };
-    defer hash.wipeAligned(32, @alignCast(&staged.chain_code));
+    defer decaf448.wipeAligned(32, @alignCast(&staged.chain_code));
 
     out_ptr.pubkey.bytes = staged.pubkey;
     out_ptr.chain_code.bytes = staged.chain_code;
@@ -373,12 +372,12 @@ pub export fn schnorr448_bip32_derive_xprv(
         .seckey = parent_ptr.seckey.bytes,
         .chain_code = parent_ptr.chain_code.bytes,
     };
-    defer hash.wipeAligned(@sizeOf(root.ExtendedSecretKey), @ptrCast(&in_parent));
+    defer decaf448.wipeAligned(@sizeOf(root.ExtendedSecretKey), @ptrCast(&in_parent));
 
     var staged: root.ExtendedSecretKey align(@alignOf(usize)) = root.deriveChildSecret(in_parent, index) catch |err| {
         return statusFromError(err);
     };
-    defer hash.wipeAligned(@sizeOf(root.ExtendedSecretKey), @ptrCast(&staged));
+    defer decaf448.wipeAligned(@sizeOf(root.ExtendedSecretKey), @ptrCast(&staged));
 
     out_ptr.seckey.bytes = staged.seckey;
     out_ptr.chain_code.bytes = staged.chain_code;
@@ -401,12 +400,12 @@ pub export fn schnorr448_bip32_derive_xpub(
         .pubkey = parent_ptr.pubkey.bytes,
         .chain_code = parent_ptr.chain_code.bytes,
     };
-    defer hash.wipeAligned(32, @alignCast(&in_parent.chain_code));
+    defer decaf448.wipeAligned(32, @alignCast(&in_parent.chain_code));
 
     var staged: root.ExtendedPublicKey align(@alignOf(usize)) = root.deriveChildPublic(in_parent, index) catch |err| {
         return statusFromError(err);
     };
-    defer hash.wipeAligned(32, @alignCast(&staged.chain_code));
+    defer decaf448.wipeAligned(32, @alignCast(&staged.chain_code));
 
     out_ptr.pubkey.bytes = staged.pubkey;
     out_ptr.chain_code.bytes = staged.chain_code;
@@ -432,14 +431,14 @@ pub export fn schnorr448_bip32_derive_xpub_tweak(
         .pubkey = parent_ptr.pubkey.bytes,
         .chain_code = parent_ptr.chain_code.bytes,
     };
-    defer hash.wipeAligned(32, @alignCast(&in_parent.chain_code));
+    defer decaf448.wipeAligned(32, @alignCast(&in_parent.chain_code));
 
     var staged: root.DerivedPublicChild align(@alignOf(usize)) = root.deriveChildPublicWithTweak(in_parent, index) catch |err| {
         return statusFromError(err);
     };
     defer {
-        hash.wipeAligned(32, @alignCast(&staged.xpub.chain_code));
-        hash.wipeAligned(56, @alignCast(&staged.tweak));
+        decaf448.wipeAligned(32, @alignCast(&staged.xpub.chain_code));
+        decaf448.wipeAligned(56, @alignCast(&staged.tweak));
     }
 
     out_child_ptr.pubkey.bytes = staged.xpub.pubkey;
@@ -506,11 +505,11 @@ pub export fn schnorr448_musig2_apply_tweak(
     const tweak_ptr = tweak orelse return SCHNORR448_ERR_NULL_PTR;
 
     var tweak_copy: decaf448.Tweak align(@alignOf(usize)) = tweak_ptr.bytes;
-    defer hash.wipeAligned(56, &tweak_copy);
+    defer decaf448.wipeAligned(56, &tweak_copy);
 
     const ctx_z: *const root.KeyAggContext = @ptrCast(ctx_ptr);
     var staged: root.KeyAggContext align(@alignOf(usize)) = undefined;
-    defer hash.wipeAligned(56, @alignCast(&staged.tweak_acc));
+    defer decaf448.wipeAligned(56, @alignCast(&staged.tweak_acc));
     musig2.raw.applyTweakInto(&staged, ctx_z, &tweak_copy) catch |err| {
         return statusFromError(err);
     };
@@ -547,17 +546,17 @@ pub export fn schnorr448_musig2_nonce_gen(
     };
 
     var rand_copy: root.SessionRand align(@alignOf(usize)) = rand_ptr.bytes;
-    defer hash.wipeAligned(32, &rand_copy);
+    defer decaf448.wipeAligned(32, &rand_copy);
 
     var sk_buf: root.SecretKey align(@alignOf(usize)) = @splat(0);
-    defer hash.wipeAligned(56, &sk_buf);
+    defer decaf448.wipeAligned(56, &sk_buf);
     const sk_arg: ?*const root.SecretKey = if (sk) |ptr| blk: {
         sk_buf = ptr.bytes;
         break :blk &sk_buf;
     } else null;
 
     var staged_sn: root.SecNonce align(@alignOf(usize)) = .{ .k1 = @splat(0), .k2 = @splat(0), .pk = @splat(0) };
-    defer hash.wipeAligned(@sizeOf(root.SecNonce), @ptrCast(&staged_sn));
+    defer decaf448.wipeAligned(@sizeOf(root.SecNonce), @ptrCast(&staged_sn));
     var staged_pn: root.PubNonce = undefined;
 
     musig2.raw.nonceGenInto(
@@ -608,10 +607,10 @@ pub export fn schnorr448_musig2_counter_nonce_gen(
     };
 
     var sk_copy: root.SecretKey align(@alignOf(usize)) = sk_ptr.bytes;
-    defer hash.wipeAligned(56, &sk_copy);
+    defer decaf448.wipeAligned(56, &sk_copy);
 
     var staged_sn: root.SecNonce align(@alignOf(usize)) = .{ .k1 = @splat(0), .k2 = @splat(0), .pk = @splat(0) };
-    defer hash.wipeAligned(@sizeOf(root.SecNonce), @ptrCast(&staged_sn));
+    defer decaf448.wipeAligned(@sizeOf(root.SecNonce), @ptrCast(&staged_sn));
     var staged_pn: root.PubNonce = undefined;
 
     musig2.raw.counterNonceGenInto(
@@ -709,7 +708,7 @@ pub export fn schnorr448_musig2_partial_sign(
 
     // Stage sk before consuming secnonce so overlapping inputs remain safe.
     var sk_copy: root.SecretKey align(@alignOf(usize)) = sk_ptr.bytes;
-    defer hash.wipeAligned(56, &sk_copy);
+    defer decaf448.wipeAligned(56, &sk_copy);
 
     const secnonce_z: *root.SecNonce = @ptrCast(sn_ptr);
     const session_z: *const root.Session = @ptrCast(session_ptr);
@@ -807,10 +806,10 @@ pub export fn schnorr448_musig2_deterministic_sign(
         @as([*]const decaf448.Tweak, @ptrCast(tweaks.?))[0..tweak_count];
 
     var sk_copy: root.SecretKey align(@alignOf(usize)) = sk_ptr.bytes;
-    defer hash.wipeAligned(56, &sk_copy);
+    defer decaf448.wipeAligned(56, &sk_copy);
 
     var aux_buf: root.AuxRand align(@alignOf(usize)) = @splat(0);
-    defer hash.wipeAligned(32, &aux_buf);
+    defer decaf448.wipeAligned(32, &aux_buf);
     const aux_arg: ?*const root.AuxRand = if (aux_rand) |ptr| blk: {
         aux_buf = ptr.bytes;
         break :blk &aux_buf;

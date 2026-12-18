@@ -1,5 +1,7 @@
 package org.lnpbp.schnorr448
 
+import io.cyphernet.decaf448.Decaf448Exception
+
 import java.util.HexFormat
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -93,6 +95,18 @@ class SchnorrBip32Test {
             "d0f0750f f42e3d7a f1ab38c2 9d69b670 f3125891 9c9fdbf6 093d06c0",
         56,
     )
+
+    @Test
+    fun directDecaf448TypeAndExceptionUnification() {
+        assertEquals(SecretKey::class, io.cyphernet.decaf448.SecretKey::class)
+        assertEquals(PublicKey::class, io.cyphernet.decaf448.PublicKey::class)
+        assertEquals(Tweak::class, io.cyphernet.decaf448.Tweak::class)
+        assertEquals(Scalar::class, io.cyphernet.decaf448.Scalar::class)
+        assertEquals(Element::class, io.cyphernet.decaf448.Element::class)
+        assertEquals(KeyPair::class, io.cyphernet.decaf448.KeyPair::class)
+        assertEquals(Keypair::class, io.cyphernet.decaf448.KeyPair::class)
+        assertTrue(Decaf448Exception::class.java.isAssignableFrom(Schnorr448Exception::class.java))
+    }
 
     @Test
     fun matchesIndependentPythonRfc9496Bip32SchnorrOracle() {
@@ -202,8 +216,11 @@ class SchnorrBip32Test {
             scalarPow446(),
             ByteArray(56) { 0xFF.toByte() },
         )) {
-            assertFailsWith<Schnorr448Exception.InvalidSecretKey> {
+            assertFailsWith<Decaf448Exception.InvalidSecretKey> {
                 SecretKey.fromBytes(badSk)
+            }
+            assertFailsWith<Decaf448Exception.InvalidSecretKey> {
+                KeyPair.fromBytes(badSk)
             }
         }
 
@@ -234,7 +251,7 @@ class SchnorrBip32Test {
                 genNegLsb,
                 invalidElemNonSquare(),
             )) {
-                assertFailsWith<Schnorr448Exception.InvalidPublicKey> {
+                assertFailsWith<Decaf448Exception.InvalidPublicKey> {
                     PublicKey.fromBytes(badPk)
                 }
                 assertFailsWith<Schnorr448Exception.InvalidPublicKey> {
@@ -451,15 +468,20 @@ class SchnorrBip32Test {
 
             val cancelTweak = sk.toScalar().use { s -> (-s).use { neg -> Tweak.fromScalar(neg) } }
             cancelTweak.use { ct ->
-                assertFailsWith<Schnorr448Exception.DerivationFailed> {
+                assertFailsWith<Decaf448Exception.InvalidSecretKey> {
                     sk.tweakAdd(ct)
                 }
-                assertFailsWith<Schnorr448Exception.DerivationFailed> {
+                assertFailsWith<Decaf448Exception.InvalidPublicKey> {
                     pk.tweakAdd(ct)
+                }
+                sk.keypair().use { kp ->
+                    assertFailsWith<Decaf448Exception.InvalidSecretKey> {
+                        kp.tweakAdd(ct)
+                    }
                 }
             }
 
-            assertFailsWith<Schnorr448Exception.InvalidTweak> {
+            assertFailsWith<Decaf448Exception.InvalidTweak> {
                 Tweak.fromBytes(scalarL())
             }
         }
@@ -474,7 +496,7 @@ class SchnorrBip32Test {
 
                 assertTrue(id.isIdentity())
                 assertFalse(g.isIdentity())
-                assertFailsWith<Schnorr448Exception.InvalidPublicKey> {
+                assertFailsWith<Decaf448Exception.InvalidPublicKey> {
                     PublicKey.tryFromElement(id)
                 }
                 assertEquals(g, PublicKey.tryFromElement(g).toElement())
@@ -551,24 +573,31 @@ class SchnorrBip32Test {
                     assertEquals(xpub, ExtendedPublicKey.fromBytes(xpub.toBytes()))
                     assertEquals(sig, Signature.fromBytes(sig.toBytes()))
 
-                    assertEquals(
-                        Schnorr448Exception.InvalidLength(SECRET_KEY_LEN, 55),
-                        assertFailsWith<Schnorr448Exception.InvalidLength> { SecretKey.fromBytes(ByteArray(55) { 1 }) },
-                    )
-                    assertEquals(
-                        Schnorr448Exception.InvalidLength(PUBLIC_KEY_LEN, 57),
-                        assertFailsWith<Schnorr448Exception.InvalidLength> { PublicKey.fromBytes(ByteArray(57) { 1 }) },
-                    )
+                    val skLenErr = assertFailsWith<Decaf448Exception.InvalidLength> {
+                        SecretKey.fromBytes(ByteArray(55) { 1 })
+                    }
+                    assertEquals(SECRET_KEY_LEN, skLenErr.expected)
+                    assertEquals(55, skLenErr.actual)
+
+                    val pkLenErr = assertFailsWith<Decaf448Exception.InvalidLength> {
+                        PublicKey.fromBytes(ByteArray(57) { 1 })
+                    }
+                    assertEquals(PUBLIC_KEY_LEN, pkLenErr.expected)
+                    assertEquals(57, pkLenErr.actual)
+
                     assertEquals(
                         Schnorr448Exception.InvalidLength(SIGNATURE_LEN, 111),
                         assertFailsWith<Schnorr448Exception.InvalidLength> { Signature.fromBytes(ByteArray(111)) },
                     )
-                    assertEquals(
-                        Schnorr448Exception.InvalidLength(TWEAK_LEN, 10),
-                        assertFailsWith<Schnorr448Exception.InvalidLength> { Tweak.fromBytes(ByteArray(10)) },
-                    )
-                    assertFailsWith<Schnorr448Exception.InvalidHex> { PublicKey.fromHex("deadbeef") }
-                    assertFailsWith<Schnorr448Exception.InvalidHex> {
+
+                    val twLenErr = assertFailsWith<Decaf448Exception.InvalidLength> {
+                        Tweak.fromBytes(ByteArray(10))
+                    }
+                    assertEquals(TWEAK_LEN, twLenErr.expected)
+                    assertEquals(10, twLenErr.actual)
+
+                    assertFailsWith<Decaf448Exception.InvalidHex> { PublicKey.fromHex("deadbeef") }
+                    assertFailsWith<Decaf448Exception.InvalidHex> {
                         SecretKey.fromHex("zz".repeat(SECRET_KEY_LEN))
                     }
 
@@ -580,9 +609,17 @@ class SchnorrBip32Test {
             }
         }
 
-        // Verify AutoCloseable.close() wipes SecretKey bytes.
+        // Verify AutoCloseable.close() wipes and invalidates SecretKey and ExtendedSecretKey.
         val skToClose = SecretKey.fromBytes(deterministicSkBytes(31, 5, 0x11))
         skToClose.close()
-        assertContentEquals(ByteArray(56), skToClose.toBytes())
+        assertTrue(skToClose.isClosed)
+        assertFailsWith<Decaf448Exception.InvalidSecretKey> { skToClose.toBytes() }
+        assertFailsWith<Decaf448Exception.InvalidSecretKey> { skToClose.signDeterministic(ByteArray(32)) }
+
+        val xprvToClose = ExtendedSecretKey.masterFromSeed(fillPattern(32, 31, 5))
+        xprvToClose.close()
+        assertTrue(xprvToClose.isClosed)
+        assertFailsWith<Schnorr448Exception.InvalidSecretKey> { xprvToClose.toBytes() }
+        assertFailsWith<Schnorr448Exception.InvalidSecretKey> { xprvToClose.signDeterministic(ByteArray(32)) }
     }
 }

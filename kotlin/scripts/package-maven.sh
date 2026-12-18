@@ -163,16 +163,16 @@ cp "$REPO_ROOT/LICENSE" "$JAVADOC_STAGE/META-INF/LICENSE"
 
 # Cross-compile embedded freestanding shared libraries for all 6 major 64-bit JVM platforms.
 TARGETS=(
-    "macos-aarch64|aarch64-macos.14.0|libdecaf448.dylib|libschnorr448.dylib|1"
-    "macos-x86_64|x86_64-macos.14.0|libdecaf448.dylib|libschnorr448.dylib|1"
-    "linux-x86_64|x86_64-linux-gnu|libdecaf448.so|libschnorr448.so|1"
-    "linux-aarch64|aarch64-linux-gnu|libdecaf448.so|libschnorr448.so|1"
-    "windows-x86_64|x86_64-windows-gnu|decaf448.dll|schnorr448.dll|0"
-    "windows-aarch64|aarch64-windows-gnu|decaf448.dll|schnorr448.dll|0"
+    "macos-aarch64|aarch64-macos.14.0|libschnorr448.dylib|1"
+    "macos-x86_64|x86_64-macos.14.0|libschnorr448.dylib|1"
+    "linux-x86_64|x86_64-linux-gnu|libschnorr448.so|1"
+    "linux-aarch64|aarch64-linux-gnu|libschnorr448.so|1"
+    "windows-x86_64|x86_64-windows-gnu|schnorr448.dll|0"
+    "windows-aarch64|aarch64-windows-gnu|schnorr448.dll|0"
 )
 
 for entry in "${TARGETS[@]}"; do
-    IFS='|' read -r pdir ztarget decaf_name proto_name use_pic <<< "$entry"
+    IFS='|' read -r pdir ztarget proto_name use_pic <<< "$entry"
     echo "Cross-compiling native JVM resources: $pdir ($ztarget)..."
     res_dir="$CLASSES_DIR/org/lnpbp/schnorr448/native/$pdir"
     mkdir -p "$res_dir"
@@ -181,11 +181,6 @@ for entry in "${TARGETS[@]}"; do
     if [[ "$use_pic" == "1" ]]; then
         pic_flag=(-fPIC)
     fi
-
-    "$ZIG_BIN" build-lib -dynamic "-O$OPTIMIZE" -fstrip ${pic_flag[@]+"${pic_flag[@]}"} \
-        -target "$ztarget" \
-        "-femit-bin=$res_dir/$decaf_name" \
-        "-Mroot=$DECAF_ROOT/src/c_api.zig"
 
     "$ZIG_BIN" build-lib -dynamic \
         "-femit-bin=$res_dir/$proto_name" \
@@ -196,8 +191,15 @@ for entry in "${TARGETS[@]}"; do
         "-Mdecaf448=$DECAF_ROOT/src/root.zig"
 done
 
+DECAF_CP_JAR="$WORK_DIR/decaf448-cp.jar"
+echo "Compiling decaf448 compile-classpath jar..."
+"$KOTLINC_BIN" -Werror -jvm-target 22 -module-name decaf448 \
+    "$REPO_ROOT/deps/decaf448.zig/kotlin"/src/main/kotlin/io/cyphernet/decaf448/*.kt \
+    -d "$DECAF_CP_JAR"
+
 echo "Compiling Kotlin classes ($GROUP_ID:$ARTIFACT_ID:$VERSION)..."
 "$KOTLINC_BIN" -Werror -jvm-target 22 -module-name "$ARTIFACT_ID" \
+    -cp "$DECAF_CP_JAR" \
     "$KOTLIN_DIR"/src/main/kotlin/org/lnpbp/schnorr448/*.kt \
     -d "$CLASSES_DIR"
 
@@ -274,6 +276,12 @@ cat > "$POM_FILE" <<EOF
   </scm>
 
   <dependencies>
+    <dependency>
+      <groupId>io.cyphernet</groupId>
+      <artifactId>decaf448</artifactId>
+      <version>0.2.0</version>
+      <scope>compile</scope>
+    </dependency>
     <dependency>
       <groupId>org.jetbrains.kotlin</groupId>
       <artifactId>kotlin-stdlib</artifactId>

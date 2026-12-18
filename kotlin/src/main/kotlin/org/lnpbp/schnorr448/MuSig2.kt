@@ -1,11 +1,10 @@
 package org.lnpbp.schnorr448
 
+import io.cyphernet.decaf448.SecretSegment
 import java.lang.foreign.Arena
 import java.lang.foreign.MemoryLayout
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout.JAVA_BYTE
-import java.lang.ref.Cleaner
-import java.lang.ref.Reference
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Caller-supplied fresh MuSig2* session randomness length in bytes (`32`). */
@@ -29,64 +28,38 @@ const val KEYAGG_CTX_LEN: Int = SCHNORR448_MUSIG2_KEYAGG_CTX_LEN
 /** Cached MuSig2* signing session length in bytes (`368`). */
 const val SESSION_LEN: Int = SCHNORR448_MUSIG2_SESSION_LEN
 
-private val SECNONCE_CLEANER: Cleaner = Cleaner.create()
-
 /**
  * Single-use MuSig2* secret nonce `(k1, k2, pk)` bound to a signer's public key.
  *
- * Backed directly by an off-heap 168-byte native [MemorySegment] allocated from
- * [Arena.ofShared] with a [Cleaner] safety net. Exposes neither `copy()` nor
- * `toBytes()`, redacts [toString], and enforces single-use semantics:
+ * Backed directly by an off-heap 168-byte [SecretSegment]. Exposes neither `copy()`
+ * nor `toBytes()`, redacts [toString], and enforces single-use semantics:
  * [Session.partialSign] unconditionally wipes the native buffer via `decaf448_zeroize`
  * and closes its arena on BOTH success and error paths, and any subsequent attempt
  * to sign (including after [close]) fails immediately with [Schnorr448Exception.InvalidNonce].
  */
 class SecNonce internal constructor(
-    arena: Arena,
-    internal val segment: MemorySegment,
+    private val secret: SecretSegment,
     private val boundPublicKey: PublicKey,
 ) : AutoCloseable {
-    private class CleanState(
-        private val arena: Arena,
-        private val segment: MemorySegment,
-        val released: AtomicBoolean = AtomicBoolean(false),
-    ) : Runnable {
-        override fun run() {
-            if (released.compareAndSet(false, true)) {
-                try {
-                    Schnorr448Ffi.decaf448_zeroize(segment, SECNONCE_LEN.toLong())
-                } finally {
-                    arena.close()
-                }
-            }
-        }
-    }
-
-    private val state = CleanState(arena, segment)
-    private val cleanable: Cleaner.Cleanable = SECNONCE_CLEANER.register(this, state)
     private val consumed = AtomicBoolean(false)
 
     /** Returns the signer [PublicKey] bound to this secret nonce at generation time. */
     fun publicKey(): PublicKey = boundPublicKey
 
     internal fun consumeForPartialSign(block: (MemorySegment) -> PartialSignature): PartialSignature {
-        if (!consumed.compareAndSet(false, true) || state.released.get()) {
+        if (!consumed.compareAndSet(false, true) || secret.isClosed) {
             throw Schnorr448Exception.InvalidNonce()
         }
-        try {
-            return block(segment)
+        return try {
+            secret.withSegment({ Schnorr448Exception.InvalidNonce() }, block)
         } finally {
-            try {
-                cleanable.clean()
-            } finally {
-                Reference.reachabilityFence(this)
-            }
+            secret.close()
         }
     }
 
     override fun close() {
         consumed.set(true)
-        cleanable.clean()
+        secret.close()
     }
 
     override fun toString(): String = "SecNonce([REDACTED])"
@@ -103,21 +76,18 @@ class PubNonce internal constructor(internal val rawBytes: ByteArray) : Comparab
          */
         fun fromBytes(bytes: ByteArray): PubNonce {
             requireExactLength(bytes, PUBNONCE_LEN)
-            Arena.ofConfined().use { arena ->
-                val r1Seg = arena.stageBytes(DECAF448_PUBKEY_LAYOUT, bytes, offset = 0)
-                val r2Seg = arena.stageBytes(DECAF448_PUBKEY_LAYOUT, bytes, offset = PUBLIC_KEY_LEN)
-                val r1Ok = Schnorr448Ffi.decaf448_pubkey_validate(r1Seg) == DECAF448_OK
-                val r2Ok = Schnorr448Ffi.decaf448_pubkey_validate(r2Seg) == DECAF448_OK
-                if (!r1Ok || !r2Ok) {
-                    throw Schnorr448Exception.InvalidNonce()
-                }
+            val valid =
+                isValidDecaf { PublicKey.validate(bytes.copyOfRange(0, PUBLIC_KEY_LEN)) } &&
+                    isValidDecaf { PublicKey.validate(bytes.copyOfRange(PUBLIC_KEY_LEN, PUBNONCE_LEN)) }
+            if (!valid) {
+                throw Schnorr448Exception.InvalidNonce()
             }
             return PubNonce(bytes.copyOf())
         }
 
         /** Parses and validates a [PubNonce] from a 224-character hexadecimal string. */
         fun fromHex(hex: String): PubNonce =
-            fromBytes(decodeHex(hex, PUBNONCE_LEN, wipeOnErr = false))
+            fromBytes(decodeSchnorrHex(hex, PUBNONCE_LEN, wipeOnErr = false))
     }
 
     /** Returns a copy of the canonical 112-byte `(R1 || R2)` encoding. */
@@ -153,21 +123,18 @@ class AggNonce internal constructor(internal val rawBytes: ByteArray) : Comparab
          */
         fun fromBytes(bytes: ByteArray): AggNonce {
             requireExactLength(bytes, AGGNONCE_LEN)
-            Arena.ofConfined().use { arena ->
-                val r1Seg = arena.stageBytes(DECAF448_ELEMENT_LAYOUT, bytes, offset = 0)
-                val r2Seg = arena.stageBytes(DECAF448_ELEMENT_LAYOUT, bytes, offset = ELEMENT_LEN)
-                val r1Ok = Schnorr448Ffi.decaf448_element_validate(r1Seg) == DECAF448_OK
-                val r2Ok = Schnorr448Ffi.decaf448_element_validate(r2Seg) == DECAF448_OK
-                if (!r1Ok || !r2Ok) {
-                    throw Schnorr448Exception.InvalidNonce()
-                }
+            val valid =
+                isValidDecaf { Element.validate(bytes.copyOfRange(0, ELEMENT_LEN)) } &&
+                    isValidDecaf { Element.validate(bytes.copyOfRange(ELEMENT_LEN, AGGNONCE_LEN)) }
+            if (!valid) {
+                throw Schnorr448Exception.InvalidNonce()
             }
             return AggNonce(bytes.copyOf())
         }
 
         /** Parses and validates an [AggNonce] from a 224-character hexadecimal string. */
         fun fromHex(hex: String): AggNonce =
-            fromBytes(decodeHex(hex, AGGNONCE_LEN, wipeOnErr = false))
+            fromBytes(decodeSchnorrHex(hex, AGGNONCE_LEN, wipeOnErr = false))
     }
 
     /** Returns a copy of the canonical 112-byte `(R1 || R2)` encoding. */
@@ -200,19 +167,15 @@ class PartialSignature internal constructor(internal val rawBytes: ByteArray) : 
          */
         fun fromBytes(bytes: ByteArray): PartialSignature {
             requireExactLength(bytes, PARTIAL_SIG_LEN)
-            Arena.ofConfined().use { arena ->
-                val sSeg = arena.stageBytes(DECAF448_SCALAR_LAYOUT, bytes)
-                val ok = Schnorr448Ffi.decaf448_scalar_validate(sSeg) == DECAF448_OK
-                if (!ok) {
-                    throw Schnorr448Exception.InvalidPartialSig()
-                }
+            if (!isValidDecaf { Scalar.validate(bytes) }) {
+                throw Schnorr448Exception.InvalidPartialSig()
             }
             return PartialSignature(bytes.copyOf())
         }
 
         /** Parses and validates a [PartialSignature] from a 112-character hexadecimal string. */
         fun fromHex(hex: String): PartialSignature =
-            fromBytes(decodeHex(hex, PARTIAL_SIG_LEN, wipeOnErr = false))
+            fromBytes(decodeSchnorrHex(hex, PARTIAL_SIG_LEN, wipeOnErr = false))
     }
 
     /** Returns a copy of the canonical 56-byte little-endian scalar encoding. */
@@ -239,8 +202,6 @@ class PartialSignature internal constructor(internal val rawBytes: ByteArray) : 
  */
 class KeyAggContext internal constructor(internal val rawBytes: ByteArray) {
     companion object {
-        private val ZERO_SECOND_KEY = ByteArray(PUBLIC_KEY_LEN)
-
         /** Non-interactively aggregates [pubkeys] into a [KeyAggContext]. */
         fun aggregate(pubkeys: List<PublicKey>): KeyAggContext = keyAgg(pubkeys)
 
@@ -253,25 +214,17 @@ class KeyAggContext internal constructor(internal val rawBytes: ByteArray) {
          */
         fun fromBytes(bytes: ByteArray): KeyAggContext {
             requireExactLength(bytes, KEYAGG_CTX_LEN)
-            Arena.ofConfined().use { arena ->
-                val pkSeg = arena.stageBytes(DECAF448_PUBKEY_LAYOUT, bytes, offset = 0)
-                val taccSeg = arena.stageBytes(DECAF448_SCALAR_LAYOUT, bytes, offset = 56)
-                val pkOk = Schnorr448Ffi.decaf448_pubkey_validate(pkSeg) == DECAF448_OK
-                val taccOk = try {
-                    Schnorr448Ffi.decaf448_scalar_validate(taccSeg) == DECAF448_OK
-                } finally {
-                    zeroize(taccSeg)
-                }
-                val secondSlice = bytes.copyOfRange(144, 200)
-                val secondOk = if (secondSlice.contentEquals(ZERO_SECOND_KEY)) {
-                    true
-                } else {
-                    val sk2Seg = arena.stageBytes(DECAF448_PUBKEY_LAYOUT, secondSlice)
-                    Schnorr448Ffi.decaf448_pubkey_validate(sk2Seg) == DECAF448_OK
-                }
-                if (!pkOk || !taccOk || !secondOk) {
-                    throw Schnorr448Exception.InvalidContext()
-                }
+            val taccSlice = bytes.copyOfRange(56, 112)
+            val secondSlice = bytes.copyOfRange(144, 200)
+            val valid = try {
+                isValidDecaf { PublicKey.validate(bytes.copyOfRange(0, 56)) } &&
+                    isValidDecaf { Tweak.validate(taccSlice) } &&
+                    (ctIsZero(secondSlice) || isValidDecaf { PublicKey.validate(secondSlice) })
+            } finally {
+                zeroize(taccSlice)
+            }
+            if (!valid) {
+                throw Schnorr448Exception.InvalidContext()
             }
             return KeyAggContext(bytes.copyOf())
         }
@@ -281,30 +234,35 @@ class KeyAggContext internal constructor(internal val rawBytes: ByteArray) {
      * Applies a plain additive [tweak] (`Q' = Q + t * G`, `tacc' = (tacc + t) mod l`),
      * returning the updated [KeyAggContext].
      */
-    fun applyTweak(tweak: Tweak): KeyAggContext {
+    fun applyTweak(tweak: Tweak): KeyAggContext = tweak.withSegment { twSeg ->
         Arena.ofConfined().use { arena ->
             val ctxSeg = arena.stageBytes(SCHNORR448_MUSIG2_KEYAGG_CTX_LAYOUT, rawBytes)
-            val twSeg = arena.stageBytes(DECAF448_TWEAK_LAYOUT, tweak.rawBytes)
             val outSeg = arena.allocate(SCHNORR448_MUSIG2_KEYAGG_CTX_LAYOUT)
             try {
                 val rc = Schnorr448Ffi.schnorr448_musig2_apply_tweak(outSeg, ctxSeg, twSeg)
                 if (rc != SCHNORR448_OK) {
                     throw Schnorr448Exception.fromProtoStatus(rc, keyIsPublic = true)
                 }
-                return KeyAggContext(outSeg.readBytes(KEYAGG_CTX_LEN))
+                KeyAggContext(outSeg.readBytes(KEYAGG_CTX_LEN))
             } finally {
                 zeroize(ctxSeg)
-                zeroize(twSeg)
                 zeroize(outSeg)
             }
         }
     }
 
     /** Returns the current (possibly tweaked) aggregate [PublicKey] `Q`. */
-    fun aggregatePublicKey(): PublicKey = PublicKey(rawBytes.copyOfRange(0, 56))
+    fun aggregatePublicKey(): PublicKey = PublicKey.fromBytes(rawBytes.copyOfRange(0, 56))
 
     /** Returns the accumulated additive [Tweak] scalar `tacc` mod `l`. */
-    fun tweakAcc(): Tweak = Tweak(rawBytes.copyOfRange(56, 112))
+    fun tweakAcc(): Tweak {
+        val rawTacc = rawBytes.copyOfRange(56, 112)
+        return try {
+            Tweak.fromBytes(rawTacc)
+        } finally {
+            zeroize(rawTacc)
+        }
+    }
 
     /** Returns a copy of the 32-byte tagged SHA-256 hash `L` of the participant public-key list. */
     fun keyaggListHash(): ByteArray = rawBytes.copyOfRange(112, 144)
@@ -364,7 +322,7 @@ class Session internal constructor(internal val rawBytes: ByteArray) {
     fun nonceCoeffBytes(): ByteArray = rawBytes.copyOfRange(200, 256)
 
     /** Returns the final effective nonce commitment `R` for this signing session. */
-    fun finalNonce(): PublicKey = PublicKey(rawBytes.copyOfRange(256, 312))
+    fun finalNonce(): PublicKey = PublicKey.fromBytes(rawBytes.copyOfRange(256, 312))
 
     /** Returns a copy of the 56-byte Schnorr challenge scalar `e`. */
     fun challengeBytes(): ByteArray = rawBytes.copyOfRange(312, 368)
@@ -378,45 +336,45 @@ class Session internal constructor(internal val rawBytes: ByteArray) {
      * Unconditionally wipes [secnonce] via `decaf448_zeroize` on BOTH success and error
      * paths and rejects any second use of [secnonce] with [Schnorr448Exception.InvalidNonce].
      */
-    fun partialSign(secnonce: SecNonce, sk: SecretKey): PartialSignature {
-        return secnonce.consumeForPartialSign { snSeg ->
-            Arena.ofConfined().use { arena ->
-                val outPsigSeg = arena.allocate(SCHNORR448_MUSIG2_PSIG_LAYOUT)
-                val skSeg = arena.stageBytes(DECAF448_SECKEY_LAYOUT, sk.rawBytes)
-                val sessionSeg = arena.stageBytes(SCHNORR448_MUSIG2_SESSION_LAYOUT, rawBytes)
-                try {
-                    val rc = Schnorr448Ffi.schnorr448_musig2_partial_sign(
-                        outPsigSeg,
-                        snSeg,
-                        skSeg,
-                        sessionSeg,
-                    )
-                    if (rc != SCHNORR448_OK) {
-                        throw Schnorr448Exception.fromProtoStatus(rc, keyIsPublic = false)
+    fun partialSign(secnonce: SecNonce, sk: SecretKey): PartialSignature =
+        secnonce.consumeForPartialSign { snSeg ->
+            sk.withSegment { skSeg ->
+                Arena.ofConfined().use { arena ->
+                    val outPsigSeg = arena.allocate(SCHNORR448_MUSIG2_PSIG_LAYOUT)
+                    val sessionSeg = arena.stageBytes(SCHNORR448_MUSIG2_SESSION_LAYOUT, rawBytes)
+                    try {
+                        val rc = Schnorr448Ffi.schnorr448_musig2_partial_sign(
+                            outPsigSeg,
+                            snSeg,
+                            skSeg,
+                            sessionSeg,
+                        )
+                        if (rc != SCHNORR448_OK) {
+                            throw Schnorr448Exception.fromProtoStatus(rc, keyIsPublic = false)
+                        }
+                        PartialSignature(outPsigSeg.readBytes(PARTIAL_SIG_LEN))
+                    } finally {
+                        zeroize(sessionSeg)
                     }
-                    PartialSignature(outPsigSeg.readBytes(PARTIAL_SIG_LEN))
-                } finally {
-                    zeroize(skSeg)
-                    zeroize(sessionSeg)
                 }
             }
         }
-    }
 
     /** Verifies an individual signer's [psig] against [pubnonce] and [pk] for this session. */
     fun partialVerify(psig: PartialSignature, pubnonce: PubNonce, pk: PublicKey) {
         Arena.ofConfined().use { arena ->
-            val psigSeg = arena.stageBytes(SCHNORR448_MUSIG2_PSIG_LAYOUT, psig.rawBytes)
-            val pnSeg = arena.stageBytes(SCHNORR448_MUSIG2_PUBNONCE_LAYOUT, pubnonce.rawBytes)
-            val pkSeg = arena.stageBytes(DECAF448_PUBKEY_LAYOUT, pk.rawBytes)
-            val sessionSeg = arena.stageBytes(SCHNORR448_MUSIG2_SESSION_LAYOUT, rawBytes)
-            try {
-                val rc = Schnorr448Ffi.schnorr448_musig2_partial_verify(psigSeg, pnSeg, pkSeg, sessionSeg)
-                if (rc != SCHNORR448_OK) {
-                    throw Schnorr448Exception.fromProtoStatus(rc, keyIsPublic = true)
+            pk.withSegment(arena) { pkSeg ->
+                val psigSeg = arena.stageBytes(SCHNORR448_MUSIG2_PSIG_LAYOUT, psig.rawBytes)
+                val pnSeg = arena.stageBytes(SCHNORR448_MUSIG2_PUBNONCE_LAYOUT, pubnonce.rawBytes)
+                val sessionSeg = arena.stageBytes(SCHNORR448_MUSIG2_SESSION_LAYOUT, rawBytes)
+                try {
+                    val rc = Schnorr448Ffi.schnorr448_musig2_partial_verify(psigSeg, pnSeg, pkSeg, sessionSeg)
+                    if (rc != SCHNORR448_OK) {
+                        throw Schnorr448Exception.fromProtoStatus(rc, keyIsPublic = true)
+                    }
+                } finally {
+                    zeroize(sessionSeg)
                 }
-            } finally {
-                zeroize(sessionSeg)
             }
         }
     }
@@ -488,26 +446,9 @@ fun sortPubkeys(pubkeys: MutableList<PublicKey>) {
     if (pubkeys.isEmpty()) {
         throw Schnorr448Exception.InvalidSignerCount()
     }
-    Arena.ofConfined().use { arena ->
-        val arrLayout = MemoryLayout.sequenceLayout(pubkeys.size.toLong(), DECAF448_PUBKEY_LAYOUT)
-        val seg = arena.allocate(arrLayout)
-        for (i in pubkeys.indices) {
-            MemorySegment.copy(
-                pubkeys[i].rawBytes,
-                0,
-                seg,
-                JAVA_BYTE,
-                i.toLong() * PUBLIC_KEY_LEN,
-                PUBLIC_KEY_LEN,
-            )
-        }
-        val rc = Schnorr448Ffi.schnorr448_musig2_key_sort(seg, pubkeys.size.toLong())
-        if (rc != SCHNORR448_OK) {
-            throw Schnorr448Exception.fromProtoStatus(rc, keyIsPublic = true)
-        }
-        for (i in pubkeys.indices) {
-            pubkeys[i] = PublicKey(seg.readBytes(PUBLIC_KEY_LEN, offset = i.toLong() * PUBLIC_KEY_LEN))
-        }
+    val sorted = sortPublicKeys(pubkeys)
+    for (i in pubkeys.indices) {
+        pubkeys[i] = sorted[i]
     }
 }
 
@@ -518,10 +459,9 @@ fun sortPubkeys(pubkeys: Array<PublicKey>) {
     if (pubkeys.isEmpty()) {
         throw Schnorr448Exception.InvalidSignerCount()
     }
-    val list = pubkeys.toMutableList()
-    sortPubkeys(list)
+    val sorted = sortPublicKeys(pubkeys.asList())
     for (i in pubkeys.indices) {
-        pubkeys[i] = list[i]
+        pubkeys[i] = sorted[i]
     }
 }
 
@@ -536,8 +476,9 @@ fun keyAgg(pubkeys: List<PublicKey>): KeyAggContext {
         val arrLayout = MemoryLayout.sequenceLayout(pubkeys.size.toLong(), DECAF448_PUBKEY_LAYOUT)
         val pksSeg = arena.allocate(arrLayout)
         for (i in pubkeys.indices) {
+            val pkBytes = pubkeys[i].toBytes()
             MemorySegment.copy(
-                pubkeys[i].rawBytes,
+                pkBytes,
                 0,
                 pksSeg,
                 JAVA_BYTE,
@@ -573,21 +514,15 @@ fun nonceGen(
         requireExactLength(opts.digest, DIGEST_LEN)
     }
 
-    val sharedArena = Arena.ofShared()
-    val snSeg = sharedArena.allocate(SCHNORR448_MUSIG2_SECNONCE_LAYOUT)
+    val snSecret = SecretSegment.allocate(SCHNORR448_MUSIG2_SECNONCE_LAYOUT)
     var succeeded = false
     try {
         Arena.ofConfined().use { arena ->
             val outPnSeg = arena.allocate(SCHNORR448_MUSIG2_PUBNONCE_LAYOUT)
             val randSeg = arena.stageBytes(SCHNORR448_MUSIG2_SESSION_RAND_LAYOUT, sessionRand)
-            val skSeg = if (opts.seckey != null) {
-                arena.stageBytes(DECAF448_SECKEY_LAYOUT, opts.seckey.rawBytes)
-            } else {
-                MemorySegment.NULL
-            }
-            val pkSeg = arena.stageBytes(DECAF448_PUBKEY_LAYOUT, pk.rawBytes)
+            val pkSeg = arena.stageBytes(DECAF448_PUBKEY_LAYOUT, pk.toBytes())
             val aggpkSeg = if (opts.aggPubkey != null) {
-                arena.stageBytes(DECAF448_PUBKEY_LAYOUT, opts.aggPubkey.rawBytes)
+                arena.stageBytes(DECAF448_PUBKEY_LAYOUT, opts.aggPubkey.toBytes())
             } else {
                 MemorySegment.NULL
             }
@@ -606,30 +541,48 @@ fun nonceGen(
             }
 
             try {
-                val rc = Schnorr448Ffi.schnorr448_musig2_nonce_gen(
-                    snSeg,
-                    outPnSeg,
-                    randSeg,
-                    skSeg,
-                    pkSeg,
-                    aggpkSeg,
-                    digestSeg,
-                    extraSeg,
-                    extraLen,
-                )
+                val rc = snSecret.withSegment({ Schnorr448Exception.InvalidNonce() }) { snSeg ->
+                    if (opts.seckey != null) {
+                        opts.seckey.withSegment { skSeg ->
+                            Schnorr448Ffi.schnorr448_musig2_nonce_gen(
+                                snSeg,
+                                outPnSeg,
+                                randSeg,
+                                skSeg,
+                                pkSeg,
+                                aggpkSeg,
+                                digestSeg,
+                                extraSeg,
+                                extraLen,
+                            )
+                        }
+                    } else {
+                        Schnorr448Ffi.schnorr448_musig2_nonce_gen(
+                            snSeg,
+                            outPnSeg,
+                            randSeg,
+                            MemorySegment.NULL,
+                            pkSeg,
+                            aggpkSeg,
+                            digestSeg,
+                            extraSeg,
+                            extraLen,
+                        )
+                    }
+                }
                 if (rc != SCHNORR448_OK) {
                     throw Schnorr448Exception.fromProtoStatus(rc, keyIsPublic = opts.seckey == null)
                 }
-                val boundPk = PublicKey(snSeg.readBytes(PUBLIC_KEY_LEN, offset = 112L))
+                val boundPkBytes = snSecret.withSegment({ Schnorr448Exception.InvalidNonce() }) { snSeg ->
+                    snSeg.readBytes(PUBLIC_KEY_LEN, offset = 112L)
+                }
+                val boundPk = PublicKey.fromBytes(boundPkBytes)
                 val pubNonce = PubNonce(outPnSeg.readBytes(PUBNONCE_LEN))
-                val secNonce = SecNonce(sharedArena, snSeg, boundPk)
+                val secNonce = SecNonce(snSecret, boundPk)
                 succeeded = true
                 return secNonce to pubNonce
             } finally {
                 zeroize(randSeg)
-                if (skSeg != MemorySegment.NULL) {
-                    zeroize(skSeg)
-                }
                 if (extraSeg != MemorySegment.NULL) {
                     zeroize(extraSeg)
                 }
@@ -637,11 +590,7 @@ fun nonceGen(
         }
     } finally {
         if (!succeeded) {
-            try {
-                zeroize(snSeg)
-            } finally {
-                sharedArena.close()
-            }
+            snSecret.close()
         }
     }
 }
@@ -662,16 +611,14 @@ fun counterNonceGen(
         requireExactLength(digest, DIGEST_LEN)
     }
 
-    val sharedArena = Arena.ofShared()
-    val snSeg = sharedArena.allocate(SCHNORR448_MUSIG2_SECNONCE_LAYOUT)
+    val snSecret = SecretSegment.allocate(SCHNORR448_MUSIG2_SECNONCE_LAYOUT)
     var succeeded = false
     try {
         Arena.ofConfined().use { arena ->
             val outPnSeg = arena.allocate(SCHNORR448_MUSIG2_PUBNONCE_LAYOUT)
-            val skSeg = arena.stageBytes(DECAF448_SECKEY_LAYOUT, sk.rawBytes)
-            val pkSeg = arena.stageBytes(DECAF448_PUBKEY_LAYOUT, pk.rawBytes)
+            val pkSeg = arena.stageBytes(DECAF448_PUBKEY_LAYOUT, pk.toBytes())
             val aggpkSeg = if (aggPubkey != null) {
-                arena.stageBytes(DECAF448_PUBKEY_LAYOUT, aggPubkey.rawBytes)
+                arena.stageBytes(DECAF448_PUBKEY_LAYOUT, aggPubkey.toBytes())
             } else {
                 MemorySegment.NULL
             }
@@ -689,27 +636,33 @@ fun counterNonceGen(
             }
 
             try {
-                val rc = Schnorr448Ffi.schnorr448_musig2_counter_nonce_gen(
-                    snSeg,
-                    outPnSeg,
-                    counter,
-                    skSeg,
-                    pkSeg,
-                    aggpkSeg,
-                    digestSeg,
-                    extraSeg,
-                    extraLen,
-                )
+                val rc = snSecret.withSegment({ Schnorr448Exception.InvalidNonce() }) { snSeg ->
+                    sk.withSegment { skSeg ->
+                        Schnorr448Ffi.schnorr448_musig2_counter_nonce_gen(
+                            snSeg,
+                            outPnSeg,
+                            counter,
+                            skSeg,
+                            pkSeg,
+                            aggpkSeg,
+                            digestSeg,
+                            extraSeg,
+                            extraLen,
+                        )
+                    }
+                }
                 if (rc != SCHNORR448_OK) {
                     throw Schnorr448Exception.fromProtoStatus(rc, keyIsPublic = false)
                 }
-                val boundPk = PublicKey(snSeg.readBytes(PUBLIC_KEY_LEN, offset = 112L))
+                val boundPkBytes = snSecret.withSegment({ Schnorr448Exception.InvalidNonce() }) { snSeg ->
+                    snSeg.readBytes(PUBLIC_KEY_LEN, offset = 112L)
+                }
+                val boundPk = PublicKey.fromBytes(boundPkBytes)
                 val pubNonce = PubNonce(outPnSeg.readBytes(PUBNONCE_LEN))
-                val secNonce = SecNonce(sharedArena, snSeg, boundPk)
+                val secNonce = SecNonce(snSecret, boundPk)
                 succeeded = true
                 return secNonce to pubNonce
             } finally {
-                zeroize(skSeg)
                 if (extraSeg != MemorySegment.NULL) {
                     zeroize(extraSeg)
                 }
@@ -717,11 +670,7 @@ fun counterNonceGen(
         }
     } finally {
         if (!succeeded) {
-            try {
-                zeroize(snSeg)
-            } finally {
-                sharedArena.close()
-            }
+            snSecret.close()
         }
     }
 }
@@ -780,72 +729,67 @@ fun deterministicSign(
         requireExactLength(auxRand, AUX_RAND_LEN)
     }
 
-    Arena.ofConfined().use { arena ->
-        val outPnSeg = arena.allocate(SCHNORR448_MUSIG2_PUBNONCE_LAYOUT)
-        val outPsigSeg = arena.allocate(SCHNORR448_MUSIG2_PSIG_LAYOUT)
-        val skSeg = arena.stageBytes(DECAF448_SECKEY_LAYOUT, sk.rawBytes)
-        val aggOtherSeg = arena.stageBytes(SCHNORR448_MUSIG2_AGGNONCE_LAYOUT, aggOtherNonce.rawBytes)
-        val pksLayout = MemoryLayout.sequenceLayout(pubkeys.size.toLong(), DECAF448_PUBKEY_LAYOUT)
-        val pksSeg = arena.allocate(pksLayout)
-        for (i in pubkeys.indices) {
-            MemorySegment.copy(
-                pubkeys[i].rawBytes,
-                0,
-                pksSeg,
-                JAVA_BYTE,
-                i.toLong() * PUBLIC_KEY_LEN,
-                PUBLIC_KEY_LEN,
-            )
-        }
-        val tweaksSeg = if (tweaks.isNotEmpty()) {
-            val twLayout = MemoryLayout.sequenceLayout(tweaks.size.toLong(), DECAF448_TWEAK_LAYOUT)
-            val seg = arena.allocate(twLayout)
-            for (i in tweaks.indices) {
+    return sk.withSegment { skSeg ->
+        Arena.ofConfined().use { arena ->
+            val outPnSeg = arena.allocate(SCHNORR448_MUSIG2_PUBNONCE_LAYOUT)
+            val outPsigSeg = arena.allocate(SCHNORR448_MUSIG2_PSIG_LAYOUT)
+            val aggOtherSeg = arena.stageBytes(SCHNORR448_MUSIG2_AGGNONCE_LAYOUT, aggOtherNonce.rawBytes)
+            val pksLayout = MemoryLayout.sequenceLayout(pubkeys.size.toLong(), DECAF448_PUBKEY_LAYOUT)
+            val pksSeg = arena.allocate(pksLayout)
+            for (i in pubkeys.indices) {
                 MemorySegment.copy(
-                    tweaks[i].rawBytes,
+                    pubkeys[i].toBytes(),
                     0,
-                    seg,
+                    pksSeg,
                     JAVA_BYTE,
-                    i.toLong() * TWEAK_LEN,
-                    TWEAK_LEN,
+                    i.toLong() * PUBLIC_KEY_LEN,
+                    PUBLIC_KEY_LEN,
                 )
             }
-            seg
-        } else {
-            MemorySegment.NULL
-        }
-        val digestSeg = arena.stageBytes(SCHNORR448_DIGEST_LAYOUT, digest)
-        val auxSeg = if (auxRand != null) {
-            arena.stageBytes(SCHNORR448_AUX_RAND_LAYOUT, auxRand)
-        } else {
-            MemorySegment.NULL
-        }
+            val tweaksSeg = if (tweaks.isNotEmpty()) {
+                val twLayout = MemoryLayout.sequenceLayout(tweaks.size.toLong(), DECAF448_TWEAK_LAYOUT)
+                val seg = arena.allocate(twLayout)
+                for (i in tweaks.indices) {
+                    tweaks[i].withSegment { twSeg ->
+                        MemorySegment.copy(twSeg, 0L, seg, i.toLong() * TWEAK_LEN, TWEAK_LEN.toLong())
+                    }
+                }
+                seg
+            } else {
+                MemorySegment.NULL
+            }
+            val digestSeg = arena.stageBytes(SCHNORR448_DIGEST_LAYOUT, digest)
+            val auxSeg = if (auxRand != null) {
+                arena.stageBytes(SCHNORR448_AUX_RAND_LAYOUT, auxRand)
+            } else {
+                MemorySegment.NULL
+            }
 
-        try {
-            val rc = Schnorr448Ffi.schnorr448_musig2_deterministic_sign(
-                outPnSeg,
-                outPsigSeg,
-                skSeg,
-                aggOtherSeg,
-                pksSeg,
-                pubkeys.size.toLong(),
-                tweaksSeg,
-                tweaks.size.toLong(),
-                digestSeg,
-                auxSeg,
-            )
-            if (rc != SCHNORR448_OK) {
-                throw Schnorr448Exception.fromProtoStatus(rc, keyIsPublic = false)
-            }
-            return PubNonce(outPnSeg.readBytes(PUBNONCE_LEN)) to
-                PartialSignature(outPsigSeg.readBytes(PARTIAL_SIG_LEN))
-        } finally {
-            zeroize(skSeg)
-            if (tweaksSeg != MemorySegment.NULL) {
-                zeroize(tweaksSeg)
-            }
-            if (auxSeg != MemorySegment.NULL) {
-                zeroize(auxSeg)
+            try {
+                val rc = Schnorr448Ffi.schnorr448_musig2_deterministic_sign(
+                    outPnSeg,
+                    outPsigSeg,
+                    skSeg,
+                    aggOtherSeg,
+                    pksSeg,
+                    pubkeys.size.toLong(),
+                    tweaksSeg,
+                    tweaks.size.toLong(),
+                    digestSeg,
+                    auxSeg,
+                )
+                if (rc != SCHNORR448_OK) {
+                    throw Schnorr448Exception.fromProtoStatus(rc, keyIsPublic = false)
+                }
+                PubNonce(outPnSeg.readBytes(PUBNONCE_LEN)) to
+                    PartialSignature(outPsigSeg.readBytes(PARTIAL_SIG_LEN))
+            } finally {
+                if (tweaksSeg != MemorySegment.NULL) {
+                    zeroize(tweaksSeg)
+                }
+                if (auxSeg != MemorySegment.NULL) {
+                    zeroize(auxSeg)
+                }
             }
         }
     }
@@ -862,11 +806,5 @@ fun deterministicSign(
     tweaks: Array<Tweak> = emptyArray(),
     digest: ByteArray,
     auxRand: ByteArray? = null,
-): Pair<PubNonce, PartialSignature> = deterministicSign(
-    sk,
-    aggOtherNonce,
-    pubkeys.asList(),
-    tweaks.asList(),
-    digest,
-    auxRand,
-)
+): Pair<PubNonce, PartialSignature> =
+    deterministicSign(sk, aggOtherNonce, pubkeys.asList(), tweaks.asList(), digest, auxRand)

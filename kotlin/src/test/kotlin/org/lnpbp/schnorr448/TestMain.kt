@@ -28,7 +28,8 @@ fun main() {
         TestCase("Rfc9496Test", "b3EncodedOutputsRoundTripThroughGroupOperations", rfc::b3EncodedOutputsRoundTripThroughGroupOperations),
         TestCase("Rfc9496Test", "decafRequiresExactly56Bytes", rfc::decafRequiresExactly56Bytes),
 
-        // SchnorrBip32Test (7 tests)
+        // SchnorrBip32Test (8 tests)
+        TestCase("SchnorrBip32Test", "directDecaf448TypeAndExceptionUnification", bip32::directDecaf448TypeAndExceptionUnification),
         TestCase("SchnorrBip32Test", "matchesIndependentPythonRfc9496Bip32SchnorrOracle", bip32::matchesIndependentPythonRfc9496Bip32SchnorrOracle),
         TestCase("SchnorrBip32Test", "schnorrDeterminismHedgingAndKeypairRoundtrip", bip32::schnorrDeterminismHedgingAndKeypairRoundtrip),
         TestCase("SchnorrBip32Test", "schnorrBoundaryKeysMalleabilityAndBitFlips", bip32::schnorrBoundaryKeysMalleabilityAndBitFlips),

@@ -6,9 +6,9 @@ use core::{any::TypeId, str::FromStr};
 
 use schnorr448::{
     AuxRand, CHAIN_CODE_LEN, ChainCode, ChildIndex, Digest, EXTENDED_KEY_LEN, Element, Error,
-    ExtendedPublicKey, ExtendedSecretKey, HARDENED_BIT, Keypair, PUBLIC_KEY_LEN, PublicKey,
-    SECRET_KEY_LEN, SIGNATURE_LEN, Scalar, SchnorrSigner, SchnorrVerifier, SecretKey, Signature,
-    TWEAK_LEN, Tweak, Xprv, Xpub, decaf448, derive_child_public, derive_child_secret,
+    ExtendedPublicKey, ExtendedSecretKey, HARDENED_BIT, KeyPair, Keypair, PUBLIC_KEY_LEN,
+    PublicKey, SECRET_KEY_LEN, SIGNATURE_LEN, Scalar, SchnorrSigner, SchnorrVerifier, SecretKey,
+    Signature, TWEAK_LEN, Tweak, Xprv, Xpub, decaf448, derive_child_public, derive_child_secret,
     master_from_seed, sign, to_extended_public, verify, verify_raw, zeroize,
 };
 
@@ -215,7 +215,10 @@ fn schnorr_boundary_keys_malleability_and_bit_flips() {
             SecretKey::from_bytes(bad_sk),
             Err(decaf448::Error::InvalidSecretKey)
         );
-        assert_eq!(Keypair::from_bytes(bad_sk), Err(Error::InvalidSecretKey));
+        assert_eq!(
+            Keypair::from_bytes(bad_sk),
+            Err(decaf448::Error::InvalidSecretKey)
+        );
     }
 
     // Valid boundary secret keys: 1 and l - 1.
@@ -484,7 +487,7 @@ fn homomorphic_tweaking_and_cancellation() {
     );
     assert_eq!(
         Keypair::from(&sk).tweak_add(&cancel_tweak),
-        Err(Error::InvalidSecretKey)
+        Err(decaf448::Error::InvalidSecretKey)
     );
 
     // Non-canonical tweak (>= l) -> InvalidTweak.
@@ -638,6 +641,8 @@ fn decaf448_direct_type_unification_and_extension_traits() {
     assert_eq!(TypeId::of::<Tweak>(), TypeId::of::<::decaf448::Tweak>());
     assert_eq!(TypeId::of::<Scalar>(), TypeId::of::<::decaf448::Scalar>());
     assert_eq!(TypeId::of::<Element>(), TypeId::of::<::decaf448::Element>());
+    assert_eq!(TypeId::of::<KeyPair>(), TypeId::of::<::decaf448::KeyPair>());
+    assert_eq!(TypeId::of::<Keypair>(), TypeId::of::<::decaf448::KeyPair>());
 
     fn sign_and_verify_generic<S: SchnorrSigner, V: SchnorrVerifier>(
         signer: S,

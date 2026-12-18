@@ -66,7 +66,7 @@ struct Rfc9496Tests {
             #expect(point.isIdentity == (i == 0))
 
             if i == 0 {
-                #expect(throws: Schnorr448Error.invalidPublicKey) {
+                #expect(throws: Decaf448Error.invalidPublicKey) {
                     try PublicKey(bytes: bytes)
                 }
             } else {
@@ -90,8 +90,8 @@ struct Rfc9496Tests {
     @Test("B.2 invalid encodings in each protocol role")
     func b2InvalidEncodingsInEachProtocolRole() throws {
         for bad in try rfcVectors(section: "B.2", expectedCount: 21) {
-            #expect(throws: Schnorr448Error.invalidElement) { try Element(bytes: bad) }
-            #expect(throws: Schnorr448Error.invalidPublicKey) { try PublicKey(bytes: bad) }
+            #expect(throws: Decaf448Error.invalidElement) { try Element(bytes: bad) }
+            #expect(throws: Decaf448Error.invalidPublicKey) { try PublicKey(bytes: bad) }
             #expect(throws: Schnorr448Error.invalidSignature) {
                 try Signature(r: bad, s: [UInt8](repeating: 0, count: 56))
             }
@@ -117,7 +117,7 @@ struct Rfc9496Tests {
     func decafRequiresExactly56Bytes() {
         for length in [0, 32, 55, 57, 112] {
             let input = [UInt8](repeating: 0, count: length)
-            let expected = Schnorr448Error.invalidLength(expected: 56, actual: length)
+            let expected = Decaf448Error.invalidLength(expected: 56, actual: length)
             #expect(throws: expected) { try Element(bytes: input) }
             #expect(throws: expected) { try Scalar(bytes: input) }
             #expect(throws: expected) { try PublicKey(bytes: input) }

@@ -24,14 +24,14 @@ use core::{
     str::FromStr,
 };
 
-use ::decaf448::{Element, PublicKey, Scalar, SecretKey, Tweak};
+use ::decaf448::{
+    Element, PublicKey, Scalar, SecretKey, Tweak, ct_is_zero,
+    hex::{decode_hex, fmt_hex_lower, fmt_hex_upper},
+    zeroize,
+};
 use schnorr448_ffi as ffi;
 
-use crate::{
-    AuxRand, Digest, Error, Result, Signature,
-    schnorr::SIGNATURE_LEN,
-    util::{decode_hex, fmt_hex_lower, fmt_hex_upper, zeroize},
-};
+use crate::{AuxRand, Digest, Error, Result, Signature, schnorr::SIGNATURE_LEN};
 
 /// Caller-supplied fresh MuSig2* session randomness length in bytes (`32`).
 pub const SESSION_RAND_LEN: usize = ffi::SCHNORR448_MUSIG2_SESSION_RAND_LEN;
@@ -545,8 +545,7 @@ impl KeyAggContext {
 
         let pk_ok = PublicKey::validate(&agg_pubkey.bytes).is_ok();
         let tacc_ok = Tweak::validate(&tweak_acc.bytes).is_ok();
-        let second_ok =
-            second_key == [0u8; PublicKey::LEN] || PublicKey::validate(&second_key).is_ok();
+        let second_ok = ct_is_zero(&second_key) || PublicKey::validate(&second_key).is_ok();
         if !pk_ok || !tacc_ok || !second_ok {
             return Err(Error::InvalidContext);
         }

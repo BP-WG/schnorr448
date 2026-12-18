@@ -1,8 +1,17 @@
-"""Exception hierarchy and C status mapping for ``schnorr448``."""
+"""Exception hierarchy and C status mapping for ``schnorr448``, extending ``decaf448.Decaf448Error``."""
 
 from __future__ import annotations
 
 from enum import Enum
+
+from decaf448 import (
+    Decaf448Error,
+    InvalidElementError,
+    InvalidPublicKeyError,
+    InvalidScalarError,
+    InvalidSecretKeyError,
+    InvalidTweakError,
+)
 
 from . import _ffi as ffi
 
@@ -30,8 +39,8 @@ class ErrorCode(str, Enum):
     INVALID_CHILD_INDEX = "invalid_child_index"
 
 
-class Schnorr448Error(Exception):
-    """Base exception for Decaf448, Schnorr, BIP-32, and MuSig2* operations."""
+class Schnorr448Error(Decaf448Error):
+    """Base exception for Schnorr, BIP-32, and MuSig2* operations (extends ``Decaf448Error``)."""
 
     code: ErrorCode
     default_message: str = "schnorr448 operation failed"
@@ -40,18 +49,29 @@ class Schnorr448Error(Exception):
         super().__init__(message if message is not None else self.default_message)
 
 
-class InvalidSecretKeyError(Schnorr448Error):
-    """Secret key is zero or not a canonical scalar (``>= l``)."""
-
+class _ProtoInvalidSecretKeyError(Schnorr448Error, InvalidSecretKeyError):
     code = ErrorCode.INVALID_SECRET_KEY
     default_message = "invalid Decaf448 secret key (zero or non-canonical >= l)"
 
 
-class InvalidPublicKeyError(Schnorr448Error):
-    """Public key is not a canonical RFC 9496 Decaf448 encoding or equals identity."""
-
+class _ProtoInvalidPublicKeyError(Schnorr448Error, InvalidPublicKeyError):
     code = ErrorCode.INVALID_PUBLIC_KEY
     default_message = "invalid Decaf448 public key (non-canonical or identity element)"
+
+
+class _ProtoInvalidTweakError(Schnorr448Error, InvalidTweakError):
+    code = ErrorCode.INVALID_TWEAK
+    default_message = "invalid Decaf448 tweak scalar (non-canonical >= l)"
+
+
+class _ProtoInvalidScalarError(Schnorr448Error, InvalidScalarError):
+    code = ErrorCode.INVALID_SCALAR
+    default_message = "invalid Decaf448 scalar (non-canonical >= l)"
+
+
+class _ProtoInvalidElementError(Schnorr448Error, InvalidElementError):
+    code = ErrorCode.INVALID_ELEMENT
+    default_message = "invalid RFC 9496 Decaf448 element encoding"
 
 
 class InvalidSignatureError(Schnorr448Error):
@@ -126,27 +146,6 @@ class InvalidExtraInputError(Schnorr448Error):
     default_message = "MuSig2* extra_in length exceeds u32::MAX"
 
 
-class InvalidTweakError(Schnorr448Error):
-    """Additive tweak is not a canonical scalar (``>= l``)."""
-
-    code = ErrorCode.INVALID_TWEAK
-    default_message = "invalid Decaf448 tweak scalar (non-canonical >= l)"
-
-
-class InvalidScalarError(Schnorr448Error):
-    """Scalar is not canonical (``>= l``)."""
-
-    code = ErrorCode.INVALID_SCALAR
-    default_message = "invalid Decaf448 scalar (non-canonical >= l)"
-
-
-class InvalidElementError(Schnorr448Error):
-    """Group element is not a valid canonical RFC 9496 Section 5.3.1 encoding."""
-
-    code = ErrorCode.INVALID_ELEMENT
-    default_message = "invalid RFC 9496 Decaf448 element encoding"
-
-
 class InvalidLengthError(Schnorr448Error):
     """Input byte buffer length did not match the expected fixed size."""
 
@@ -177,7 +176,7 @@ class InvalidChildIndexError(Schnorr448Error):
 def from_proto_status(rc: int, key_is_public: bool = False) -> Schnorr448Error:
     """Map a negative C ABI status code to its specific ``Schnorr448Error`` subclass."""
     if rc == ffi.SCHNORR448_ERR_INVALID_KEY:
-        return InvalidPublicKeyError() if key_is_public else InvalidSecretKeyError()
+        return _ProtoInvalidPublicKeyError() if key_is_public else _ProtoInvalidSecretKeyError()
     if rc == ffi.SCHNORR448_ERR_INVALID_SIG:
         return InvalidSignatureError()
     if rc == ffi.SCHNORR448_ERR_VERIFY_FAILED:
@@ -199,15 +198,16 @@ def from_proto_status(rc: int, key_is_public: bool = False) -> Schnorr448Error:
     if rc == ffi.SCHNORR448_ERR_INVALID_EXTRA_IN:
         return InvalidExtraInputError()
     if rc == ffi.SCHNORR448_ERR_INVALID_TWEAK:
-        return InvalidTweakError()
+        return _ProtoInvalidTweakError()
     if rc == ffi.DECAF448_ERR_INVALID_SCALAR:
-        return InvalidScalarError()
+        return _ProtoInvalidScalarError()
     if rc == ffi.DECAF448_ERR_INVALID_ELEMENT:
-        return InvalidElementError()
+        return _ProtoInvalidElementError()
     raise AssertionError(f"unexpected C ABI status code: {rc}")
 
 
 __all__ = [
+    "Decaf448Error",
     "DerivationFailedError",
     "ErrorCode",
     "HardenedPublicDerivationError",

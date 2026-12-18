@@ -72,16 +72,18 @@ pub fn sign(sk: decaf448.SecretKey, digest: Digest, aux_rand: ?AuxRand) Error!Si
     defer x.zeroize();
     if (x.isZero()) return error.InvalidSecretKey;
 
-    const pk: decaf448.PublicKey = decaf448.Element.scalarMulBase(x).encode();
+    var pk_elem = decaf448.Element.scalarMulBase(x);
+    defer pk_elem.zeroize();
+    const pk: decaf448.PublicKey = pk_elem.encode();
 
     var effective_aux: AuxRand align(@alignOf(usize)) = aux_rand orelse @splat(0);
-    defer hash.wipeAligned(32, &effective_aux);
+    defer decaf448.wipeAligned(32, &effective_aux);
 
     var mask: [56]u8 align(@alignOf(usize)) = hash.expandTagged56(hash.tags.schnorr_aux, &.{&effective_aux});
-    defer hash.wipeAligned(56, &mask);
+    defer decaf448.wipeAligned(56, &mask);
 
     var masked_x: [56]u8 align(@alignOf(usize)) = undefined;
-    defer hash.wipeAligned(56, &masked_x);
+    defer decaf448.wipeAligned(56, &masked_x);
     for (0..56) |i| {
         masked_x[i] = sk[i] ^ mask[i];
     }
@@ -90,7 +92,9 @@ pub fn sign(sk: decaf448.SecretKey, digest: Digest, aux_rand: ?AuxRand) Error!Si
     defer k.zeroize();
     if (k.isZero()) return error.DerivationFailed;
 
-    const r_bytes: [56]u8 = decaf448.Element.scalarMulBase(k).encode();
+    var r_elem = decaf448.Element.scalarMulBase(k);
+    defer r_elem.zeroize();
+    const r_bytes: [56]u8 = r_elem.encode();
     const e = hash.expandTaggedToScalar(hash.tags.schnorr_challenge, &.{ &r_bytes, &pk, &digest });
 
     var ex = e.mul(x);

@@ -1,5 +1,7 @@
 package org.lnpbp.schnorr448
 
+import io.cyphernet.decaf448.Decaf448Exception
+
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.HexFormat
@@ -66,7 +68,7 @@ class Rfc9496Test {
             assertContentEquals(bytes, multiple.toBytes())
             assertEquals(i == 0, point.isIdentity())
             if (i == 0) {
-                assertFailsWith<Schnorr448Exception.InvalidPublicKey> {
+                assertFailsWith<Decaf448Exception.InvalidPublicKey> {
                     PublicKey.fromBytes(bytes)
                 }
             } else {
@@ -89,10 +91,10 @@ class Rfc9496Test {
     @Test
     fun b2InvalidEncodingsInEachProtocolRole() {
         for (bad in vectors("B.2", 21)) {
-            assertFailsWith<Schnorr448Exception.InvalidElement> {
+            assertFailsWith<Decaf448Exception.InvalidElement> {
                 Element.fromBytes(bad)
             }
-            assertFailsWith<Schnorr448Exception.InvalidPublicKey> {
+            assertFailsWith<Decaf448Exception.InvalidPublicKey> {
                 PublicKey.fromBytes(bad)
             }
             assertFailsWith<Schnorr448Exception.InvalidSignature> {
@@ -126,10 +128,15 @@ class Rfc9496Test {
     fun decafRequiresExactly56Bytes() {
         for (length in listOf(0, 32, 55, 57, 112)) {
             val input = ByteArray(length)
-            val expected = Schnorr448Exception.InvalidLength(expected = 56, actual = length)
-            assertEquals(expected, assertFailsWith<Schnorr448Exception.InvalidLength> { Element.fromBytes(input) })
-            assertEquals(expected, assertFailsWith<Schnorr448Exception.InvalidLength> { Scalar.fromBytes(input) })
-            assertEquals(expected, assertFailsWith<Schnorr448Exception.InvalidLength> { PublicKey.fromBytes(input) })
+            val errElem = assertFailsWith<Decaf448Exception.InvalidLength> { Element.fromBytes(input) }
+            assertEquals(56, errElem.expected)
+            assertEquals(length, errElem.actual)
+            val errScalar = assertFailsWith<Decaf448Exception.InvalidLength> { Scalar.fromBytes(input) }
+            assertEquals(56, errScalar.expected)
+            assertEquals(length, errScalar.actual)
+            val errPk = assertFailsWith<Decaf448Exception.InvalidLength> { PublicKey.fromBytes(input) }
+            assertEquals(56, errPk.expected)
+            assertEquals(length, errPk.actual)
         }
     }
 }

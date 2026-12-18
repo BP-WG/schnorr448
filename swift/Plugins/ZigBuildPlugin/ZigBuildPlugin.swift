@@ -114,13 +114,17 @@ struct ZigBuildPlugin: BuildToolPlugin {
         export ZIG_LOCAL_CACHE_DIR="$1"
         export ZIG_GLOBAL_CACHE_DIR="$2"
         if [ -n "$5" ]; then
-            "$3" build-lib -static "-O$4" -fPIC "-target" "$5" "-femit-bin=$out_dir/libdecaf448.a" "-Mroot=$6"
+            if [ ! -f "$out_dir/libdecaf448.a" ]; then
+                "$3" build-lib -static "-O$4" -fPIC "-target" "$5" "-femit-bin=$out_dir/libdecaf448.a" "-Mroot=$6"
+            fi
             "$3" build-lib -static "-femit-bin=$out_dir/libschnorr448.a" --dep decaf448 "-O$4" -fPIC "-target" "$5" "-Mroot=$7" "-O$4" -fPIC "-target" "$5" "-Mdecaf448=$8"
         else
-            "$3" build-lib -static "-O$4" -fPIC "-femit-bin=$out_dir/libdecaf448.a" "-Mroot=$6"
+            if [ ! -f "$out_dir/libdecaf448.a" ]; then
+                "$3" build-lib -static "-O$4" -fPIC "-femit-bin=$out_dir/libdecaf448.a" "-Mroot=$6"
+            fi
             "$3" build-lib -static "-femit-bin=$out_dir/libschnorr448.a" --dep decaf448 "-O$4" -fPIC "-Mroot=$7" "-O$4" -fPIC "-Mdecaf448=$8"
         fi
-        printf '%s\\n' 'internal enum _Schnorr448ZigBuildStamp {}' > "$9"
+        printf '%s\\n' 'internal enum _ZigBuildStamp {}' > "$9"
         """
 
         return [

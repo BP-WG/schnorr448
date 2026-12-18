@@ -1,13 +1,32 @@
 """Safe, zeroizing Python API for Decaf448 Schnorr signatures, BIP-32, and MuSig2*.
 
-Delegates all finite-field, scalar, curve, encoding, transcript hashing, and
-constant-time secret wiping to the compiled freestanding Zig C shared libraries
-(``libschnorr448`` and ``libdecaf448``) with zero external Python dependencies.
+Re-exports core RFC 9496 group, scalar, key, and constant-time primitives from
+``decaf448`` and delegates Schnorr, BIP-32, and MuSig2* operations to the
+freestanding Zig ``libschnorr448`` C shared library.
 """
 
 from __future__ import annotations
 
-from . import bip32, decaf448, error, keys, musig2, schnorr, util
+import decaf448
+from decaf448 import (
+    ELEMENT_LEN,
+    PUBLIC_KEY_LEN,
+    SCALAR_LEN,
+    SECRET_KEY_LEN,
+    TWEAK_LEN,
+    WIDE_SCALAR_LEN,
+    Element,
+    KeyPair,
+    Keypair,
+    PublicKey,
+    Scalar,
+    SecretKey,
+    Tweak,
+    order_public_keys,
+    sort_public_keys,
+)
+
+from . import bip32, error, musig2, schnorr, util
 from .bip32 import (
     CHAIN_CODE_LEN,
     EXTENDED_KEY_LEN,
@@ -27,8 +46,8 @@ from .bip32 import (
     master_from_seed,
     to_extended_public,
 )
-from .decaf448 import ELEMENT_LEN, SCALAR_LEN, WIDE_SCALAR_LEN, Element, Scalar
 from .error import (
+    Decaf448Error,
     DerivationFailedError,
     ErrorCode,
     HardenedPublicDerivationError,
@@ -50,15 +69,6 @@ from .error import (
     Schnorr448Error,
     VerificationFailedError,
     from_proto_status,
-)
-from .keys import (
-    PUBLIC_KEY_LEN,
-    SECRET_KEY_LEN,
-    TWEAK_LEN,
-    Keypair,
-    PublicKey,
-    SecretKey,
-    Tweak,
 )
 from .musig2 import (
     AGGNONCE_LEN,
@@ -91,10 +101,14 @@ from .schnorr import (
     Digest,
     Signature,
     sign,
+    sign_deterministic,
+    sign_hedged,
     verify,
     verify_raw,
 )
-from .util import zeroize
+from .util import ct_eq, ct_is_zero, zeroize
+
+keys = decaf448
 
 __all__ = [
     "AGGNONCE_LEN",
@@ -121,6 +135,7 @@ __all__ = [
     "AuxRand",
     "ChainCode",
     "ChildIndex",
+    "Decaf448Error",
     "DerivationFailedError",
     "Digest",
     "Element",
@@ -144,6 +159,7 @@ __all__ = [
     "InvalidSignerCountError",
     "InvalidTweakError",
     "KeyAggContext",
+    "KeyPair",
     "Keypair",
     "NonceGenOptions",
     "PartialSignature",
@@ -162,6 +178,8 @@ __all__ = [
     "Xpub",
     "bip32",
     "counter_nonce_gen",
+    "ct_eq",
+    "ct_is_zero",
     "decaf448",
     "derive_child_public",
     "derive_child_public_with_tweak",
@@ -177,9 +195,13 @@ __all__ = [
     "musig2",
     "nonce_agg",
     "nonce_gen",
+    "order_public_keys",
     "schnorr",
     "sign",
+    "sign_deterministic",
+    "sign_hedged",
     "sort_pubkeys",
+    "sort_public_keys",
     "to_extended_public",
     "util",
     "verify",

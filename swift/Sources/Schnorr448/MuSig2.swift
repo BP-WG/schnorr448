@@ -22,21 +22,15 @@ public let sessionLength: Int = Int(SCHNORR448_MUSIG2_SESSION_LEN)
 /// by value in `Session.partialSign`, and is unconditionally wiped via `decaf448_zeroize`
 /// both inside C and on `deinit`. This prevents accidental secret-nonce reuse at compile time.
 public struct SecNonce: ~Copyable, @unchecked Sendable {
-    internal let pointer: UnsafeMutablePointer<schnorr448_musig2_secnonce_t>
+    internal let storage: SecretBox<schnorr448_musig2_secnonce_t>
 
-    internal init(pointer: UnsafeMutablePointer<schnorr448_musig2_secnonce_t>) {
-        self.pointer = pointer
-    }
-
-    deinit {
-        decaf448_zeroize(UnsafeMutableRawPointer(pointer), MemoryLayout<schnorr448_musig2_secnonce_t>.size)
-        pointer.deinitialize(count: 1)
-        pointer.deallocate()
+    internal init(storage: SecretBox<schnorr448_musig2_secnonce_t>) {
+        self.storage = storage
     }
 
     /// Returns the signer `PublicKey` bound to this secret nonce at generation time.
     public var publicKey: PublicKey {
-        PublicKey(raw: pointer.pointee.pk)
+        publicKeyFromCStruct(storage.pointer.pointee.pk)
     }
 
     /// Redacted debug representation that never exposes secret nonce material.
@@ -74,10 +68,8 @@ public struct PubNonce: Equatable, Hashable, Comparable, Sendable, CustomStringC
     public init(bytes: some ContiguousBytes) throws(Schnorr448Error) {
         let pn = try bytesToCStruct(bytes, expectedLength: pubNonceLength, into: schnorr448_musig2_pubnonce_t.self)
         let rawBytes = cStructToBytes(pn)
-        var r1 = try bytesToCStruct(Array(rawBytes[0..<publicKeyLength]), expectedLength: publicKeyLength, into: decaf448_pubkey_t.self)
-        var r2 = try bytesToCStruct(Array(rawBytes[publicKeyLength..<pubNonceLength]), expectedLength: publicKeyLength, into: decaf448_pubkey_t.self)
-        let r1Ok = decaf448_pubkey_validate(&r1) == DECAF448_OK.rawValue
-        let r2Ok = decaf448_pubkey_validate(&r2) == DECAF448_OK.rawValue
+        let r1Ok = isValidDecaf { try PublicKey.validate(Array(rawBytes[0..<publicKeyLength])) }
+        let r2Ok = isValidDecaf { try PublicKey.validate(Array(rawBytes[publicKeyLength..<pubNonceLength])) }
         guard r1Ok && r2Ok else {
             throw .invalidNonce
         }
@@ -85,7 +77,7 @@ public struct PubNonce: Equatable, Hashable, Comparable, Sendable, CustomStringC
     }
 
     public init(hex: String) throws(Schnorr448Error) {
-        let decoded = try decodeHex(hex, expectedByteLength: pubNonceLength, wipeOnError: false)
+        let decoded = try decodeSchnorrHex(hex, expectedByteLength: pubNonceLength, wipeOnError: false)
         try self.init(bytes: decoded)
     }
 
@@ -130,10 +122,8 @@ public struct AggNonce: Equatable, Hashable, Comparable, Sendable, CustomStringC
     public init(bytes: some ContiguousBytes) throws(Schnorr448Error) {
         let an = try bytesToCStruct(bytes, expectedLength: aggNonceLength, into: schnorr448_musig2_aggnonce_t.self)
         let rawBytes = cStructToBytes(an)
-        var r1 = try bytesToCStruct(Array(rawBytes[0..<elementLength]), expectedLength: elementLength, into: decaf448_element_t.self)
-        var r2 = try bytesToCStruct(Array(rawBytes[elementLength..<aggNonceLength]), expectedLength: elementLength, into: decaf448_element_t.self)
-        let r1Ok = decaf448_element_validate(&r1) == DECAF448_OK.rawValue
-        let r2Ok = decaf448_element_validate(&r2) == DECAF448_OK.rawValue
+        let r1Ok = isValidDecaf { try Element.validate(Array(rawBytes[0..<elementLength])) }
+        let r2Ok = isValidDecaf { try Element.validate(Array(rawBytes[elementLength..<aggNonceLength])) }
         guard r1Ok && r2Ok else {
             throw .invalidNonce
         }
@@ -141,7 +131,7 @@ public struct AggNonce: Equatable, Hashable, Comparable, Sendable, CustomStringC
     }
 
     public init(hex: String) throws(Schnorr448Error) {
-        let decoded = try decodeHex(hex, expectedByteLength: aggNonceLength, wipeOnError: false)
+        let decoded = try decodeSchnorrHex(hex, expectedByteLength: aggNonceLength, wipeOnError: false)
         try self.init(bytes: decoded)
     }
 
@@ -184,15 +174,14 @@ public struct PartialSignature: Equatable, Hashable, Comparable, Sendable, Custo
 
     public init(bytes: some ContiguousBytes) throws(Schnorr448Error) {
         let psig = try bytesToCStruct(bytes, expectedLength: partialSigLength, into: schnorr448_musig2_psig_t.self)
-        var s = try bytesToCStruct(bytes, expectedLength: scalarLength, into: decaf448_scalar_t.self)
-        if decaf448_scalar_validate(&s) != DECAF448_OK.rawValue {
+        guard isValidDecaf({ try Scalar.validate(bytes) }) else {
             throw .invalidPartialSig
         }
         self.raw = psig
     }
 
     public init(hex: String) throws(Schnorr448Error) {
-        let decoded = try decodeHex(hex, expectedByteLength: partialSigLength, wipeOnError: false)
+        let decoded = try decodeSchnorrHex(hex, expectedByteLength: partialSigLength, wipeOnError: false)
         try self.init(bytes: decoded)
     }
 
@@ -242,11 +231,11 @@ public struct KeyAggContext: Equatable, Hashable, Sendable, CustomDebugStringCon
     public func applyTweak(_ tweak: Tweak) throws(Schnorr448Error) -> KeyAggContext {
         var ctx = raw
         var out = schnorr448_musig2_keyagg_ctx_t()
-        let rc = schnorr448_musig2_apply_tweak(&out, &ctx, tweak.box.pointer)
+        var rawTw = tweakToCStruct(tweak)
+        defer { zeroizeCStruct(&rawTw) }
+        let rc = schnorr448_musig2_apply_tweak(&out, &ctx, &rawTw)
         if rc != SCHNORR448_OK.rawValue {
-            withUnsafeMutableBytes(of: &out.tweak_acc) { buf in
-                decaf448_zeroize(buf.baseAddress, buf.count)
-            }
+            zeroizeCStruct(&out.tweak_acc)
             throw Schnorr448Error.fromProtoStatus(rc, keyIsPublic: true)
         }
         return KeyAggContext(raw: out)
@@ -254,15 +243,12 @@ public struct KeyAggContext: Equatable, Hashable, Sendable, CustomDebugStringCon
 
     /// Returns the current (possibly tweaked) aggregate `PublicKey` `Q`.
     public var aggregatePublicKey: PublicKey {
-        PublicKey(raw: raw.agg_pubkey)
+        publicKeyFromCStruct(raw.agg_pubkey)
     }
 
     /// Returns the accumulated additive `Tweak` scalar `tacc` mod `l`.
     public var tweakAcc: Tweak {
-        let box = SecretBox<decaf448_tweak_t> { dst in
-            dst.pointee = self.raw.tweak_acc
-        }
-        return Tweak(box: box)
+        tweakFromCStruct(raw.tweak_acc)
     }
 
     /// Returns the 32-byte tagged SHA-256 hash `L` of the participant public-key list.
@@ -288,26 +274,11 @@ public struct KeyAggContext: Equatable, Hashable, Sendable, CustomDebugStringCon
     /// Validates and deserializes a `KeyAggContext` from its 200-byte C ABI representation.
     public init(bytes: some ContiguousBytes) throws(Schnorr448Error) {
         let candidate = try bytesToCStruct(bytes, expectedLength: keyAggContextLength, into: schnorr448_musig2_keyagg_ctx_t.self)
-        var aggPk = candidate.agg_pubkey
-        var taccAsScalar = decaf448_scalar_t()
-        withUnsafeBytes(of: candidate.tweak_acc) { src in
-            withUnsafeMutableBytes(of: &taccAsScalar) { dst in
-                if let s = src.baseAddress, let d = dst.baseAddress {
-                    memcpy(d, s, scalarLength)
-                }
-            }
-        }
-        let pkOk = decaf448_pubkey_validate(&aggPk) == DECAF448_OK.rawValue
-        let taccOk = decaf448_scalar_validate(&taccAsScalar) == DECAF448_OK.rawValue
-
-        let secondBytes = cStructToBytes(candidate.second_key)
-        let secondOk: Bool
-        if secondBytes.allSatisfy({ $0 == 0 }) {
-            secondOk = true
-        } else {
-            var sk2 = try bytesToCStruct(secondBytes, expectedLength: publicKeyLength, into: decaf448_pubkey_t.self)
-            secondOk = decaf448_pubkey_validate(&sk2) == DECAF448_OK.rawValue
-        }
+        let rawBytes = cStructToBytes(candidate)
+        let pkOk = isValidDecaf { try PublicKey.validate(Array(rawBytes[0..<56])) }
+        let taccOk = isValidDecaf { try Tweak.validate(Array(rawBytes[56..<112])) }
+        let secondBytes = Array(rawBytes[144..<200])
+        let secondOk = constantTimeIsZero(secondBytes) || isValidDecaf { try PublicKey.validate(secondBytes) }
 
         guard pkOk && taccOk && secondOk else {
             throw .invalidContext
@@ -356,7 +327,7 @@ public struct Session: Equatable, Hashable, Sendable, CustomDebugStringConvertib
 
     /// Returns the final effective nonce commitment `R` for this signing session.
     public var finalNonce: PublicKey {
-        PublicKey(raw: raw.final_nonce)
+        publicKeyFromCStruct(raw.final_nonce)
     }
 
     /// Returns the 56-byte nonce binding coefficient `b` for this signing session.
@@ -373,8 +344,10 @@ public struct Session: Equatable, Hashable, Sendable, CustomDebugStringConvertib
     public func partialSign(_ secNonce: consuming SecNonce, secretKey: SecretKey) throws(Schnorr448Error) -> PartialSignature {
         var rawSession = raw
         var out = schnorr448_musig2_psig_t()
-        let rc = schnorr448_musig2_partial_sign(&out, secNonce.pointer, secretKey.box.pointer, &rawSession)
-        // `secNonce` goes out of scope here; C already wiped `secNonce.pointer` and `deinit` wipes & deallocates.
+        let rc = withSecretKeyCStruct(secretKey) { skPtr in
+            schnorr448_musig2_partial_sign(&out, secNonce.storage.pointer, skPtr, &rawSession)
+        }
+        // `secNonce` goes out of scope here; C already wiped `secNonce.storage.pointer` and `deinit` wipes & deallocates.
         if rc != SCHNORR448_OK.rawValue {
             throw Schnorr448Error.fromProtoStatus(rc, keyIsPublic: false)
         }
@@ -389,7 +362,7 @@ public struct Session: Equatable, Hashable, Sendable, CustomDebugStringConvertib
     ) throws(Schnorr448Error) {
         var rawPsig = partialSig.raw
         var rawPn = pubNonce.raw
-        var rawPk = publicKey.raw
+        var rawPk = publicKeyToCStruct(publicKey)
         var rawSession = raw
         let rc = schnorr448_musig2_partial_verify(&rawPsig, &rawPn, &rawPk, &rawSession)
         if rc != SCHNORR448_OK.rawValue {
@@ -449,19 +422,10 @@ public struct NonceGenOptions: Sendable {
 
 /// Sorts `pubkeys` in-place in ascending unsigned lexicographical byte order (BIP-0327 `KeySort`).
 public func sortPubkeys(_ pubkeys: inout [PublicKey]) throws(Schnorr448Error) {
-    guard !pubkeys.isEmpty else {
+    guard !pubkeys.isEmpty, pubkeys.count <= Int(UInt32.max) else {
         throw .invalidSignerCount
     }
-    var rawPks = pubkeys.map(\.raw)
-    let rc = rawPks.withUnsafeMutableBufferPointer { buf in
-        schnorr448_musig2_key_sort(buf.baseAddress, buf.count)
-    }
-    if rc != SCHNORR448_OK.rawValue {
-        throw Schnorr448Error.fromProtoStatus(rc, keyIsPublic: true)
-    }
-    for i in 0..<pubkeys.count {
-        pubkeys[i] = PublicKey(raw: rawPks[i])
-    }
+    sortPublicKeys(&pubkeys)
 }
 
 /// Non-interactively aggregates `pubkeys` into a cached `KeyAggContext`.
@@ -469,7 +433,7 @@ public func keyAgg(_ pubkeys: [PublicKey]) throws(Schnorr448Error) -> KeyAggCont
     guard !pubkeys.isEmpty else {
         throw .invalidSignerCount
     }
-    let rawPks = pubkeys.map(\.raw)
+    let rawPks = pubkeys.map(publicKeyToCStruct)
     var out = schnorr448_musig2_keyagg_ctx_t()
     let rc = rawPks.withUnsafeBufferPointer { buf in
         schnorr448_musig2_key_agg(&out, buf.baseAddress, buf.count)
@@ -487,64 +451,73 @@ public func nonceGen(
     options: NonceGenOptions = NonceGenOptions()
 ) throws(Schnorr448Error) -> NoncePair {
     var rawRand = try bytesToCStruct(sessionRand, expectedLength: sessionRandLength, into: schnorr448_musig2_session_rand_t.self)
-    defer {
-        withUnsafeMutableBytes(of: &rawRand) { buf in
-            decaf448_zeroize(buf.baseAddress, buf.count)
-        }
-    }
+    defer { zeroizeCStruct(&rawRand) }
 
     var rawDigestOpt: schnorr448_digest_t? = nil
     if let d = options.digest {
         rawDigestOpt = try bytesToCStruct(d, expectedLength: digestLength, into: schnorr448_digest_t.self)
     }
 
-    let snPtr = UnsafeMutablePointer<schnorr448_musig2_secnonce_t>.allocate(capacity: 1)
-    snPtr.initialize(to: schnorr448_musig2_secnonce_t())
+    let snStorage = SecretBox(zeroed: schnorr448_musig2_secnonce_t.self)
     var outPn = schnorr448_musig2_pubnonce_t()
-    var rawPk = publicKey.raw
-    var rawAggOpt = options.aggPubkey?.raw
+    var rawPk = publicKeyToCStruct(publicKey)
+    var rawAggOpt = options.aggPubkey.map(publicKeyToCStruct)
+    var rawSkOpt: decaf448_seckey_t? = nil
+    if let sk = options.secretKey {
+        var tmp = decaf448_seckey_t()
+        sk.withUnsafeBytes { src in
+            withUnsafeMutableBytes(of: &tmp) { dst in
+                if let s = src.baseAddress, let d = dst.baseAddress {
+                    d.copyMemory(from: s, byteCount: secretKeyLength)
+                }
+            }
+        }
+        rawSkOpt = tmp
+    }
+    defer {
+        if rawSkOpt != nil {
+            zeroizeCStruct(&rawSkOpt!)
+        }
+    }
 
-    let skPtr: UnsafePointer<decaf448_seckey_t>? = options.secretKey.map { UnsafePointer($0.box.pointer) }
-
-    let rc: Int32 = withOptionalPointer(&rawAggOpt) { aggPtr in
-        withOptionalPointer(&rawDigestOpt) { digestPtr in
-            if let extra = options.extraIn, !extra.isEmpty {
-                return extra.withUnsafeBufferPointer { extraBuf in
-                    schnorr448_musig2_nonce_gen(
-                        snPtr,
+    let rc: Int32 = withOptionalPointer(&rawSkOpt) { skPtr in
+        withOptionalPointer(&rawAggOpt) { aggPtr in
+            withOptionalPointer(&rawDigestOpt) { digestPtr in
+                if let extra = options.extraIn, !extra.isEmpty {
+                    return extra.withUnsafeBufferPointer { extraBuf in
+                        schnorr448_musig2_nonce_gen(
+                            snStorage.pointer,
+                            &outPn,
+                            &rawRand,
+                            skPtr,
+                            &rawPk,
+                            aggPtr,
+                            digestPtr,
+                            extraBuf.baseAddress,
+                            extraBuf.count
+                        )
+                    }
+                } else {
+                    return schnorr448_musig2_nonce_gen(
+                        snStorage.pointer,
                         &outPn,
                         &rawRand,
                         skPtr,
                         &rawPk,
                         aggPtr,
                         digestPtr,
-                        extraBuf.baseAddress,
-                        extraBuf.count
+                        nil,
+                        0
                     )
                 }
-            } else {
-                return schnorr448_musig2_nonce_gen(
-                    snPtr,
-                    &outPn,
-                    &rawRand,
-                    skPtr,
-                    &rawPk,
-                    aggPtr,
-                    digestPtr,
-                    nil,
-                    0
-                )
             }
         }
     }
 
     if rc != SCHNORR448_OK.rawValue {
-        decaf448_zeroize(UnsafeMutableRawPointer(snPtr), MemoryLayout<schnorr448_musig2_secnonce_t>.size)
-        snPtr.deinitialize(count: 1)
-        snPtr.deallocate()
         throw Schnorr448Error.fromProtoStatus(rc, keyIsPublic: true)
     }
-    return NoncePair(secNonce: SecNonce(pointer: snPtr), pubNonce: PubNonce(raw: outPn))
+    return NoncePair(secNonce: SecNonce(storage: snStorage), pubNonce: PubNonce(raw: outPn))
 }
 
 /// Generates a deterministic counter-mode MuSig2* `NoncePair` (`SecNonce`, `PubNonce`).
@@ -561,51 +534,49 @@ public func counterNonceGen(
         rawDigestOpt = try bytesToCStruct(d, expectedLength: digestLength, into: schnorr448_digest_t.self)
     }
 
-    let snPtr = UnsafeMutablePointer<schnorr448_musig2_secnonce_t>.allocate(capacity: 1)
-    snPtr.initialize(to: schnorr448_musig2_secnonce_t())
+    let snStorage = SecretBox(zeroed: schnorr448_musig2_secnonce_t.self)
     var outPn = schnorr448_musig2_pubnonce_t()
-    var rawPk = publicKey.raw
-    var rawAggOpt = aggPubkey?.raw
+    var rawPk = publicKeyToCStruct(publicKey)
+    var rawAggOpt = aggPubkey.map(publicKeyToCStruct)
 
-    let rc: Int32 = withOptionalPointer(&rawAggOpt) { aggPtr in
-        withOptionalPointer(&rawDigestOpt) { digestPtr in
-            if let extra = extraIn, !extra.isEmpty {
-                return extra.withUnsafeBufferPointer { extraBuf in
-                    schnorr448_musig2_counter_nonce_gen(
-                        snPtr,
+    let rc: Int32 = withSecretKeyCStruct(secretKey) { skPtr in
+        withOptionalPointer(&rawAggOpt) { aggPtr in
+            withOptionalPointer(&rawDigestOpt) { digestPtr in
+                if let extra = extraIn, !extra.isEmpty {
+                    return extra.withUnsafeBufferPointer { extraBuf in
+                        schnorr448_musig2_counter_nonce_gen(
+                            snStorage.pointer,
+                            &outPn,
+                            counter,
+                            skPtr,
+                            &rawPk,
+                            aggPtr,
+                            digestPtr,
+                            extraBuf.baseAddress,
+                            extraBuf.count
+                        )
+                    }
+                } else {
+                    return schnorr448_musig2_counter_nonce_gen(
+                        snStorage.pointer,
                         &outPn,
                         counter,
-                        secretKey.box.pointer,
+                        skPtr,
                         &rawPk,
                         aggPtr,
                         digestPtr,
-                        extraBuf.baseAddress,
-                        extraBuf.count
+                        nil,
+                        0
                     )
                 }
-            } else {
-                return schnorr448_musig2_counter_nonce_gen(
-                    snPtr,
-                    &outPn,
-                    counter,
-                    secretKey.box.pointer,
-                    &rawPk,
-                    aggPtr,
-                    digestPtr,
-                    nil,
-                    0
-                )
             }
         }
     }
 
     if rc != SCHNORR448_OK.rawValue {
-        decaf448_zeroize(UnsafeMutableRawPointer(snPtr), MemoryLayout<schnorr448_musig2_secnonce_t>.size)
-        snPtr.deinitialize(count: 1)
-        snPtr.deallocate()
         throw Schnorr448Error.fromProtoStatus(rc, keyIsPublic: true)
     }
-    return NoncePair(secNonce: SecNonce(pointer: snPtr), pubNonce: PubNonce(raw: outPn))
+    return NoncePair(secNonce: SecNonce(storage: snStorage), pubNonce: PubNonce(raw: outPn))
 }
 
 /// Aggregates `pubNonces` from all participants into a single 112-byte `AggNonce`.
@@ -638,7 +609,7 @@ public func deterministicSign(
     }
     var rawDigest = try bytesToCStruct(digest, expectedLength: digestLength, into: schnorr448_digest_t.self)
     var rawOther = aggOtherNonce.raw
-    let rawPks = pubkeys.map(\.raw)
+    let rawPks = pubkeys.map(publicKeyToCStruct)
     var outPn = schnorr448_musig2_pubnonce_t()
     var outPsig = schnorr448_musig2_psig_t()
 
@@ -650,9 +621,7 @@ public func deterministicSign(
     }
     defer {
         if rawAuxOpt != nil {
-            withUnsafeMutableBytes(of: &rawAuxOpt!) { buf in
-                decaf448_zeroize(buf.baseAddress, buf.count)
-            }
+            zeroizeCStruct(&rawAuxOpt!)
         }
     }
 
@@ -662,32 +631,35 @@ public func deterministicSign(
     } else {
         let buf = UnsafeMutablePointer<decaf448_tweak_t>.allocate(capacity: tweaks.count)
         for (i, tw) in tweaks.enumerated() {
-            (buf + i).initialize(to: tw.box.pointer.pointee)
+            (buf + i).initialize(to: tweakToCStruct(tw))
         }
         tweaksPtr = buf
     }
     defer {
         if let buf = tweaksPtr {
-            decaf448_zeroize(UnsafeMutableRawPointer(buf), tweaks.count * MemoryLayout<decaf448_tweak_t>.stride)
+            let byteCount = tweaks.count * MemoryLayout<decaf448_tweak_t>.stride
+            zeroize(UnsafeMutableRawBufferPointer(start: UnsafeMutableRawPointer(buf), count: byteCount))
             buf.deinitialize(count: tweaks.count)
             buf.deallocate()
         }
     }
 
-    let rc: Int32 = rawPks.withUnsafeBufferPointer { pkBuf in
-        withOptionalPointer(&rawAuxOpt) { auxPtr in
-            schnorr448_musig2_deterministic_sign(
-                &outPn,
-                &outPsig,
-                secretKey.box.pointer,
-                &rawOther,
-                pkBuf.baseAddress,
-                pkBuf.count,
-                tweaksPtr,
-                tweaks.count,
-                &rawDigest,
-                auxPtr
-            )
+    let rc: Int32 = withSecretKeyCStruct(secretKey) { skPtr in
+        rawPks.withUnsafeBufferPointer { pkBuf in
+            withOptionalPointer(&rawAuxOpt) { auxPtr in
+                schnorr448_musig2_deterministic_sign(
+                    &outPn,
+                    &outPsig,
+                    skPtr,
+                    &rawOther,
+                    pkBuf.baseAddress,
+                    pkBuf.count,
+                    tweaksPtr,
+                    tweaks.count,
+                    &rawDigest,
+                    auxPtr
+                )
+            }
         }
     }
 

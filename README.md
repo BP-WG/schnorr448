@@ -3,13 +3,13 @@
 *__NB: The library has not undergone a full audit yet; use it at your own risks.
 It is strictly advised against using the library in any production system.__*
 
-A minimal, human-auditable, native Zig implementation of **hedged deterministic SHA-256 Schnorr signatures**, **HMAC-SHA256 BIP-32-like hierarchical key derivation**, and **MuSig2*** (adapted from [BIP-0327](https://github.com/bitcoin/bips/blob/master/bip-0327.mediawiki)) over the **Decaf448** prime-order elliptic curve group ([RFC 9496](https://www.rfc-editor.org/rfc/rfc9496)), built strictly on top of [`decaf448.zig`](https://github.com/cyphernet-labs/decaf448.zig). Exports a pure Zig module (`schnorr448`), a freestanding static C library (`libschnorr448.a` + `include/schnorr448.h`), and zero-dependency wrappers for **Rust** (`rust/`), **Swift** (`swift/`), **Kotlin** (`kotlin/`), **Python** (`python/`), and **JavaScript / TypeScript** (`js/`).
+A minimal, human-auditable, native Zig implementation of **hedged deterministic SHA-256 Schnorr signatures**, **HMAC-SHA256 BIP-32-like hierarchical key derivation**, and **MuSig2*** (adapted from [BIP-0327](https://github.com/bitcoin/bips/blob/master/bip-0327.mediawiki)) over the **Decaf448** prime-order elliptic curve group ([RFC 9496](https://www.rfc-editor.org/rfc/rfc9496)), built strictly on top of [`decaf448.zig`](https://github.com/cyphernet-labs/decaf448.zig). Exports a pure Zig module (`schnorr448`), a freestanding static C library (`libschnorr448.a` + `include/schnorr448.h`), and idiomatic wrappers for **Rust** (`rust/`), **Swift** (`swift/`), **Kotlin** (`kotlin/`), **Python** (`python/`), and **JavaScript / TypeScript** (`js/`) built directly on top of the corresponding `decaf448` language libraries.
 
 This library uses its own Decaf448 signature, key derivation and multisignature formats. Bitcoin implementations of BIPs 340, 32 and 327 use different keys and transcripts. See the [standards review and test results](docs/audit-astra6.3max-361113.md) for the differences and the limits of the checks.
 
 Designed for security-critical systems, hardware wallets, and bare-metal embedded targets:
 
-- **Small & auditable**: 1,804 non-comment lines of production Zig across 6 focused files (plus 186 non-comment lines in `include/schnorr448.h`) — readable end-to-end by a single human reviewer, with all field, scalar, curve, group encoding, key validation, and homomorphic tweak math delegated to `decaf448.zig`.
+- **Small & auditable**: 1,756 non-comment lines of production Zig across 6 focused files (plus 186 non-comment lines in `include/schnorr448.h`) — readable end-to-end by a single human reviewer, with all field, scalar, curve, group encoding, key-pair, key-sorting, constant-time byte/word primitives, and homomorphic tweak math delegated to `decaf448.zig`.
 - **Zero `libc`, zero allocator**: Pure freestanding Zig (`Zig 0.17.1`), fixed-size stack structs, no OS syscalls, no heap allocation, no OS RNG, and a single pinned git-submodule dependency (`deps/decaf448.zig`).
 - **Wide scalar expansion** takes the first 112 bytes of four domain-separated SHA-256 or HMAC-SHA256 blocks and reduces the little-endian integer modulo $\ell$. This profile uses a wider input than the 64-byte example in RFC 9496 §5.4.
 - **MuSig2 aggregation** produces the same 112-byte `(R || s)` format as single-signer signatures. Verify the result with `schnorr448_verify` or `schnorr448::verify`. The library supports plain additive tweaks, watch-only child derivation, partial verification, counter-mode nonces and a stateless last signer.
@@ -100,14 +100,14 @@ deps/decaf448.zig/include/decaf448.h ──────────────�
 
 | File | Prod Lines | Prod SLOC* | Purpose |
 | --- | ---: | ---: | --- |
-| `src/hash.zig` | 331 | 233 | 12 domain tags, barriered CT 56B ops, tagged SHA-256, `HmacState` midstate KDF, word-aligned wiping |
-| `src/schnorr.zig` | 130 | 54 | Hedged deterministic 112-byte `(R \|\| s)` `sign` and strict non-malleable `verify` |
-| `src/bip32.zig` | 231 | 119 | `masterFromSeed`, `toExtendedPublic`, `deriveChildSecret`, `deriveChildPublic`, `deriveChildPublicWithTweak` |
-| `src/musig2.zig` | 1,147 | 768 | Cached-context MuSig2* multi-signatures, oblivious `sortPubkeys`, tweaking, blame, counter & stateless modes |
-| `src/root.zig` | 114 | 45 | Pure-Zig public module re-exports (zero C `export fn` symbols) |
-| `src/c_api.zig` | 837 | 585 | 18 `callconv(.c)` `schnorr448_*` exports, ABI layout assertions, null & aliasing guards, secret wiping |
+| `src/hash.zig` | 260 | 178 | 12 domain tags, tagged SHA-256, `expandTaggedPairToScalars`, `HmacState` midstate KDF, SHA-256 state wiping |
+| `src/schnorr.zig` | 134 | 58 | Hedged deterministic 112-byte `(R \|\| s)` `sign` and strict non-malleable `verify` |
+| `src/bip32.zig` | 246 | 129 | `masterFromSeed`, `toExtendedPublic`, `deriveChildSecret`, `deriveChildPublic`, `deriveChildPublicWithTweak` |
+| `src/musig2.zig` | 1,123 | 747 | Cached-context MuSig2* multi-signatures, oblivious `sortPubkeys` (via `decaf448.sortPublicKeys`), tweaking, blame, counter & stateless modes |
+| `src/root.zig` | 136 | 60 | Pure-Zig public module & `decaf448` key/`KeyPair` re-exports (zero C `export fn` symbols) |
+| `src/c_api.zig` | 836 | 584 | 18 `callconv(.c)` `schnorr448_*` exports, ABI layout assertions, null & aliasing guards, secret wiping |
 | `include/schnorr448.h` | 663 | 186 | Freestanding C99/C11/C++ header (`<stddef.h>`, `<stdint.h>`, `"decaf448.h"` only) |
-| **Total (`src/*.zig`)** | **2,790** | **1,804** | *(Plus inline unit, RFC 4231, MuSig2*, C ABI parity, and taint tests)* |
+| **Total (`src/*.zig`)** | **2,735** | **1,756** | *(Plus inline unit, RFC 4231, MuSig2*, C ABI parity, and taint tests)* |
 
 *\*Non-comment, non-blank production source lines (excluding inline `test` sections).*
 
@@ -144,9 +144,9 @@ python3 tests/reference.py
 zig build check-embedded -Doptimize=ReleaseFast
 zig build check-embedded -Doptimize=ReleaseSmall
 
-# Trace-check constant-time execution of all 18 C API functions under QEMU
+# Trace-check constant-time execution of all 18 C API functions + pure-Zig entry points under QEMU
 # (Cortex-M4, AArch64, x86-64, RISC-V across optimize modes; see tools/ct-trace/README.md)
-zig build ct-check
+zig build ct-check -j4
 
 # Run native Schnorr, BIP-32, and MuSig2* microbenchmarks
 zig build bench -Doptimize=ReleaseFast
@@ -166,7 +166,7 @@ swift test --package-path swift
 PYTHONPATH=python/src python3 -m unittest discover -s python/tests -v
 
 # Build Wasm & test JavaScript / TypeScript ESM package (`js/`)
-node --test js/test/*.test.js
+(cd js && npm test)
 ```
 
 ---
@@ -185,25 +185,16 @@ const schnorr448 = @import("schnorr448");
 pub fn example(seed: []const u8, digest: schnorr448.Digest, aux_rand: ?schnorr448.AuxRand) !void {
     // Derive master extended secret key (seed must be >= 16 bytes)
     var master = try schnorr448.masterFromSeed(seed);
-    defer {
-        schnorr448.decaf448.zeroize(&master.seckey);
-        schnorr448.decaf448.zeroize(&master.chain_code);
-    }
+    defer master.zeroize();
 
     // Hardened account derivation: m / 44'
     var account = try schnorr448.deriveChildSecret(master, schnorr448.HARDENED_BIT | 44);
-    defer {
-        schnorr448.decaf448.zeroize(&account.seckey);
-        schnorr448.decaf448.zeroize(&account.chain_code);
-    }
+    defer account.zeroize();
     const account_xpub = try schnorr448.toExtendedPublic(account);
 
     // Non-hardened homomorphic derivation: m / 44' / 7
     var child = try schnorr448.deriveChildSecret(account, 7);
-    defer {
-        schnorr448.decaf448.zeroize(&child.seckey);
-        schnorr448.decaf448.zeroize(&child.chain_code);
-    }
+    defer child.zeroize();
     const child_xpub = try schnorr448.deriveChildPublic(account_xpub, 7);
 
     // Sign with private key (hedged if aux_rand != null, deterministic if null)
@@ -345,7 +336,7 @@ Status codes (`schnorr448_status_t`):
 The workspace under `rust/` provides two `#![no_std]`-compatible crates built on top of `decaf448` and `decaf448-ffi` (`v0.2.0`, zero heap allocation, zero duplicate C symbols):
 
 - `rust/schnorr448-ffi`: Raw `#[repr(C)]` FFI bindings for `include/schnorr448.h` (`links = "schnorr448"`), re-exporting all core Decaf448 C ABI types and functions from `decaf448-ffi` (`v0.2.0`). Compiles `libschnorr448.a` automatically into Cargo's `OUT_DIR` via `zig build-lib` (or links a prebuilt archive when `SCHNORR448_LIB_DIR` is set).
-- `rust/schnorr448`: Safe, zero-allocation native Rust API directly re-exporting `::decaf448::{Element, PublicKey, Scalar, SecretKey, Tweak}` (`v0.2.0`, zero wrapper duplication) and adding `SchnorrSigner` / `SchnorrVerifier` extension traits, `Keypair`, `Signature`, `ExtendedSecretKey` / `Xprv`, `ExtendedPublicKey` / `Xpub`, `ChildIndex`, and `musig2::{SecNonce, PubNonce, AggNonce, PartialSignature, KeyAggContext, Session, NonceGenOptions}` with compile-time linear (move-only) `SecNonce`, automatic `Drop` zeroization (`decaf448_zeroize`), constant-time secret comparisons, and redacted `Debug` formatting.
+- `rust/schnorr448`: Safe, zero-allocation native Rust API directly re-exporting `::decaf448::{Element, KeyPair, Keypair, PublicKey, Scalar, SecretKey, Tweak, order_public_keys, sort_public_keys, zeroize}` (`v0.2.0`, zero wrapper duplication) and adding `SchnorrSigner` / `SchnorrVerifier` extension traits (on `SecretKey`, `PublicKey`, and `KeyPair`), `Signature`, `ExtendedSecretKey` / `Xprv`, `ExtendedPublicKey` / `Xpub`, `ChildIndex`, and `musig2::{SecNonce, PubNonce, AggNonce, PartialSignature, KeyAggContext, Session, NonceGenOptions}` with compile-time linear (move-only) `SecNonce`, automatic `Drop` zeroization (`decaf448_zeroize`), constant-time secret comparisons, and redacted `Debug` formatting.
 
 ```rust
 use schnorr448::{
@@ -408,14 +399,14 @@ pub fn musig2_example(
 
 ### Swift, Kotlin, Python & JavaScript Wrappers
 
-Matching the Rust wrapper's zero-dependency design, four single-package language bindings delegate 100% of field/curve/protocol arithmetic and secret wiping (`decaf448_zeroize`) to the compiled Zig C ABI while keeping their raw FFI / Wasm plumbing internal:
+Each language binding depends directly on the corresponding `decaf448` (`v0.2.0`) language library — re-exporting `Scalar`, `Element`, `SecretKey`, `PublicKey`, `Tweak`, `KeyPair` / `Keypair`, `orderPublicKeys` / `sortPublicKeys`, and `Decaf448Error` / `Decaf448Exception` without duplicating core group or key wrappers — and compiles only the 18 protocol `schnorr448_*` C ABI functions:
 
-| Directory | Package / Module | Mechanism & Security Invariants |
+| Directory | Package / Module | `decaf448` Dependency & Mechanism |
 | --- | --- | --- |
-| [`swift/`](swift/README.md) | `schnorr448` (`import Schnorr448`) | Swift 6 package with multi-platform `staticLibrary` `.artifactbundle` (release) / `ZigBuildPlugin` (dev); compile-time noncopyable (`~Copyable`) `SecNonce`, zeroizing heap `SecretBox` (`deinit`), typed `throws(Schnorr448Error)`, redacted `debugDescription`. |
-| [`kotlin/`](kotlin/README.md) | `schnorr448` (`org.lnpbp:schnorr448`) | JDK 22+ `java.lang.foreign` (Panama FFM, zero JNI, `internal` FFI + embedded JAR natives); off-heap `Arena` + `Cleaner` single-use `SecNonce`, `AutoCloseable` secrets, confined staging wipe, redacted `toString()`. |
-| [`python/`](python/README.md) | `schnorr448` | Python 3.9+ stdlib `ctypes` (`py3-none-<platform>` wheels + `_ffi` `Structure` ABI layout checks); non-copyable/non-picklable single-use `SecNonce`, `weakref.finalize` + context-manager zeroization, redacted `__repr__`. |
-| [`js/`](js/README.md) | `schnorr448` | Zero-import `wasm32-freestanding` WebAssembly (~66 KB bundled in npm package, ESM + `.d.ts` types); isolated linear-memory `ScratchArena` wiped in `finally`, `[Symbol.dispose]` + `FinalizationRegistry`, single-use `#consumed` `SecNonce`. |
+| [`swift/`](swift/README.md) | `schnorr448` (`import Schnorr448`) | `@_exported import Decaf448` (`cyphernet.decaf448` `0.2.0`); Swift 6 `staticLibrary` `.artifactbundle` (release) / `ZigBuildPlugin` (dev); `~Copyable` `SecNonce`, `SecretBox` zeroization, `sign`/`verify` extensions on `SecretKey`/`PublicKey`/`KeyPair`. |
+| [`kotlin/`](kotlin/README.md) | `schnorr448` (`org.lnpbp:schnorr448`) | `api("io.cyphernet:decaf448:0.2.0")`; JDK 22+ Project Panama FFM (`libschnorr448` + `Decaf448Native`), `Schnorr448Exception : Decaf448Exception`, off-heap `SecretSegment` for `ExtendedSecretKey` & single-use `SecNonce`. |
+| [`python/`](python/README.md) | `schnorr448` | `decaf448>=0.2.0,<0.3` (abi3 PyO3 wheel) + `libschnorr448` `ctypes` (`py3-none-<platform>` wheels); `Schnorr448Error(Decaf448Error)`, single-use `SecNonce`, `weakref.finalize` + context-manager zeroization. |
+| [`js/`](js/README.md) | `schnorr448` | `"decaf448": "^0.2.0"` + `decaf448/wasm` `createWasmRuntime` (`wasm/schnorr448.wasm` + `.d.ts` module augmentation); `Schnorr448Error extends Decaf448Error`, `ScratchArena` wipe, `[Symbol.dispose]` + `FinalizationRegistry`. |
 
 See [`docs/publishing.md`](docs/publishing.md) for instructions on building release distributions and publishing all `schnorr448` packages to Swift Package Registry / Swift Package Index, PyPI, Maven Central, and npm.
 

@@ -1,13 +1,45 @@
+import * as decaf448 from 'decaf448';
+import {
+  Decaf448Error,
+  ELEMENT_LEN,
+  Element,
+  KeyPair,
+  Keypair,
+  PUBLIC_KEY_LEN,
+  PublicKey,
+  SCALAR_LEN,
+  SECRET_KEY_LEN,
+  Scalar,
+  SecretKey,
+  TWEAK_LEN,
+  Tweak,
+  WIDE_SCALAR_LEN,
+  ctEq,
+  ctIsZero,
+  orderPublicKeys,
+  sortPublicKeys,
+  zeroize,
+} from 'decaf448';
 import * as wasm from './_wasm.js';
 import * as bip32 from './bip32.js';
-import * as decaf448 from './decaf448.js';
 import { ErrorCode, Schnorr448Error } from './error.js';
-import * as keys from './keys.js';
 import * as musig2 from './musig2.js';
 import * as schnorr from './schnorr.js';
-import { ctEq, zeroize } from './util.js';
 
-export { bip32, decaf448, keys, musig2, schnorr };
+export const keys = Object.freeze({
+  KeyPair,
+  Keypair,
+  PUBLIC_KEY_LEN,
+  PublicKey,
+  SECRET_KEY_LEN,
+  SecretKey,
+  TWEAK_LEN,
+  Tweak,
+  orderPublicKeys,
+  sortPublicKeys,
+});
+
+export { bip32, decaf448, musig2, schnorr };
 
 export function initSync(wasmSource) {
   wasm.initSync(wasmSource);
@@ -17,25 +49,29 @@ export function isInitialized() {
   return wasm.isInitialized();
 }
 
-export { ErrorCode, Schnorr448Error, ctEq, zeroize };
-
 export {
+  Decaf448Error,
   ELEMENT_LEN,
   Element,
-  SCALAR_LEN,
-  Scalar,
-  WIDE_SCALAR_LEN,
-} from './decaf448.js';
-
-export {
+  ErrorCode,
+  KeyPair,
   Keypair,
   PUBLIC_KEY_LEN,
   PublicKey,
+  SCALAR_LEN,
   SECRET_KEY_LEN,
+  Scalar,
+  Schnorr448Error,
   SecretKey,
   TWEAK_LEN,
   Tweak,
-} from './keys.js';
+  WIDE_SCALAR_LEN,
+  ctEq,
+  ctIsZero,
+  orderPublicKeys,
+  sortPublicKeys,
+  zeroize,
+};
 
 export {
   AUX_RAND_LEN,

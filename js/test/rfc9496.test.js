@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   AggNonce,
+  Decaf448Error,
   Element,
   ErrorCode,
   PubNonce,
@@ -52,9 +53,9 @@ function nonceEncodings(pointBytes) {
   return [first, second];
 }
 
-function expectErrCode(fn, expectedCode, expectedDetails = undefined) {
+function expectErrCode(fn, expectedCode, expectedDetails = undefined, ErrorClass = Decaf448Error) {
   assert.throws(fn, (err) => {
-    assert.ok(err instanceof Schnorr448Error, `expected Schnorr448Error, got ${err}`);
+    assert.ok(err instanceof ErrorClass, `expected ${ErrorClass.name}, got ${err}`);
     assert.equal(err.code, expectedCode);
     if (expectedDetails?.expected !== undefined) {
       assert.equal(err.expected, expectedDetails.expected);
@@ -106,10 +107,10 @@ test('b2_invalid_encodings_in_each_protocol_role', () => {
   for (const bad of vectors('B.2', 21)) {
     expectErrCode(() => Element.fromBytes(bad), ErrorCode.INVALID_ELEMENT);
     expectErrCode(() => PublicKey.fromBytes(bad), ErrorCode.INVALID_PUBLIC_KEY);
-    expectErrCode(() => Signature.fromComponents(bad, zero56), ErrorCode.INVALID_SIGNATURE);
+    expectErrCode(() => Signature.fromComponents(bad, zero56), ErrorCode.INVALID_SIGNATURE, undefined, Schnorr448Error);
     for (const pair of nonceEncodings(bad)) {
-      expectErrCode(() => PubNonce.fromBytes(pair), ErrorCode.INVALID_NONCE);
-      expectErrCode(() => AggNonce.fromBytes(pair), ErrorCode.INVALID_NONCE);
+      expectErrCode(() => PubNonce.fromBytes(pair), ErrorCode.INVALID_NONCE, undefined, Schnorr448Error);
+      expectErrCode(() => AggNonce.fromBytes(pair), ErrorCode.INVALID_NONCE, undefined, Schnorr448Error);
     }
   }
 });

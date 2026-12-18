@@ -46,19 +46,27 @@ pub use schnorr448_ffi as ffi;
 
 pub mod bip32;
 mod error;
-pub mod keys;
+/// Re-exported Decaf448 key types, key-pair abstraction, and ordering helpers from [`::decaf448`].
+pub mod keys {
+    pub use ::decaf448::{
+        KeyPair, Keypair, PUBLIC_KEY_LEN, PublicKey, SECRET_KEY_LEN, SecretKey, TWEAK_LEN, Tweak,
+        order_public_keys, sort_public_keys,
+    };
+}
 pub mod musig2;
 pub mod schnorr;
-mod util;
 
-pub use ::decaf448::{Element, PublicKey, Scalar, SecretKey, Tweak};
+pub use ::decaf448::{
+    ELEMENT_LEN, Element, KeyPair, Keypair, PUBLIC_KEY_LEN, PublicKey, SCALAR_LEN, SECRET_KEY_LEN,
+    Scalar, SecretKey, TWEAK_LEN, Tweak, WIDE_SCALAR_LEN, ct_eq, ct_is_zero, order_public_keys,
+    sort_public_keys, zeroize,
+};
 pub use bip32::{
     CHAIN_CODE_LEN, ChainCode, ChildIndex, EXTENDED_KEY_LEN, ExtendedPublicKey, ExtendedSecretKey,
     HARDENED_BIT, MIN_SEED_LEN, Xprv, Xpub, derive_child_public, derive_child_public_with_tweak,
     derive_child_secret, master_from_seed, to_extended_public,
 };
 pub use error::{Error, Result};
-pub use keys::{Keypair, PUBLIC_KEY_LEN, SECRET_KEY_LEN, TWEAK_LEN};
 pub use musig2::{
     AGGNONCE_LEN, AggNonce, KEYAGG_CTX_LEN, KeyAggContext, NonceGenOptions, PARTIAL_SIG_LEN,
     PUBNONCE_LEN, PartialSignature, PubNonce, SECNONCE_LEN, SESSION_LEN, SESSION_RAND_LEN,
@@ -69,4 +77,3 @@ pub use schnorr::{
     AUX_RAND_LEN, AuxRand, DIGEST_LEN, Digest, SIGNATURE_LEN, SchnorrSigner, SchnorrVerifier,
     Signature, sign, verify, verify_raw,
 };
-pub use util::zeroize;

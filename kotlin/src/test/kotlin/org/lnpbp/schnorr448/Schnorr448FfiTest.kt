@@ -1,5 +1,13 @@
 package org.lnpbp.schnorr448
 
+import io.cyphernet.decaf448.DECAF448_ERR_INVALID_ELEMENT
+import io.cyphernet.decaf448.DECAF448_ERR_INVALID_KEY
+import io.cyphernet.decaf448.DECAF448_ERR_INVALID_SCALAR
+import io.cyphernet.decaf448.DECAF448_ERR_INVALID_TWEAK
+import io.cyphernet.decaf448.DECAF448_ERR_NOT_EQUAL
+import io.cyphernet.decaf448.DECAF448_ERR_NULL_PTR
+import io.cyphernet.decaf448.DECAF448_OK
+import io.cyphernet.decaf448.Decaf448Ffi
 import java.lang.foreign.Arena
 import java.lang.foreign.MemoryLayout
 import java.lang.foreign.MemoryLayout.PathElement.groupElement
@@ -33,11 +41,11 @@ class Schnorr448FfiTest {
 
     @Test
     fun cAbiLayoutsAndConstantsMatchHeaders() {
-        assertEquals(56, DECAF448_SCALAR_LEN)
-        assertEquals(112, DECAF448_WIDE_SCALAR_LEN)
-        assertEquals(56, DECAF448_ELEMENT_LEN)
-        assertEquals(56, DECAF448_SECKEY_LEN)
-        assertEquals(56, DECAF448_PUBKEY_LEN)
+        assertEquals(56, SCALAR_LEN)
+        assertEquals(112, WIDE_SCALAR_LEN)
+        assertEquals(56, ELEMENT_LEN)
+        assertEquals(56, SECRET_KEY_LEN)
+        assertEquals(56, PUBLIC_KEY_LEN)
         assertEquals(112, SCHNORR448_SIG_LEN)
         assertEquals(32, SCHNORR448_DIGEST_LEN)
         assertEquals(32, SCHNORR448_AUX_RAND_LEN)
@@ -156,7 +164,7 @@ class Schnorr448FfiTest {
                 SCHNORR448_OK,
                 Schnorr448Ffi.schnorr448_bip32_master_from_seed(master, seedSeg, seedBytes.size.toLong()),
             )
-            assertEquals(DECAF448_OK, Schnorr448Ffi.decaf448_seckey_validate(master.asSlice(0L, 56L)))
+            assertEquals(DECAF448_OK, Decaf448Ffi.seckeyValidate(master.asSlice(0L, 56L)))
 
             // In-place hardened derivation m / 44' followed by non-hardened / 7.
             val acct = arena.allocate(SCHNORR448_XPRV_LAYOUT)
@@ -171,7 +179,7 @@ class Schnorr448FfiTest {
                 SCHNORR448_OK,
                 Schnorr448Ffi.schnorr448_bip32_xpub_from_xprv(acctXpub, acct),
             )
-            assertEquals(DECAF448_OK, Schnorr448Ffi.decaf448_pubkey_validate(acctXpub.asSlice(0L, 56L)))
+            assertEquals(DECAF448_OK, Decaf448Ffi.pubkeyValidate(acctXpub.asSlice(0L, 56L)))
             assertEquals(
                 SCHNORR448_ERR_HARDENED_PUB,
                 Schnorr448Ffi.schnorr448_bip32_derive_xpub(acctXpub, acctXpub, SCHNORR448_HARDENED_BIT),
@@ -191,7 +199,7 @@ class Schnorr448FfiTest {
             val directPk = arena.allocate(DECAF448_PUBKEY_LAYOUT)
             assertEquals(
                 DECAF448_OK,
-                Schnorr448Ffi.decaf448_pubkey_from_seckey(directPk, childXprv.asSlice(0L, 56L)),
+                Decaf448Ffi.pubkeyFromSeckey(directPk, childXprv.asSlice(0L, 56L)),
             )
             assertContentEquals(directPk.readBytes(56), childXpub.readBytes(56, 0L))
             assertContentEquals(childXprv.readBytes(32, 56L), childXpub.readBytes(32, 56L))
@@ -223,11 +231,11 @@ class Schnorr448FfiTest {
             assertEquals(SCHNORR448_OK, Schnorr448Ffi.schnorr448_verify(childPk, digest, sigNull))
             assertEquals(SCHNORR448_OK, Schnorr448Ffi.schnorr448_verify(childPk, digest, sigHedged))
 
-            Schnorr448Ffi.decaf448_zeroize(master, SCHNORR448_XPRV_LAYOUT.byteSize())
-            Schnorr448Ffi.decaf448_zeroize(acct, SCHNORR448_XPRV_LAYOUT.byteSize())
-            Schnorr448Ffi.decaf448_zeroize(childXprv, SCHNORR448_XPRV_LAYOUT.byteSize())
-            Schnorr448Ffi.decaf448_zeroize(MemorySegment.NULL, 0L)
-            Schnorr448Ffi.decaf448_zeroize(MemorySegment.NULL, 56L)
+            Decaf448Ffi.zeroize(master, SCHNORR448_XPRV_LAYOUT.byteSize())
+            Decaf448Ffi.zeroize(acct, SCHNORR448_XPRV_LAYOUT.byteSize())
+            Decaf448Ffi.zeroize(childXprv, SCHNORR448_XPRV_LAYOUT.byteSize())
+            Decaf448Ffi.zeroize(MemorySegment.NULL, 0L)
+            Decaf448Ffi.zeroize(MemorySegment.NULL, 56L)
             assertContentEquals(ByteArray(56), master.readBytes(56, 0L))
             assertContentEquals(ByteArray(32), master.readBytes(32, 56L))
         }
@@ -302,8 +310,8 @@ class Schnorr448FfiTest {
                     Schnorr448Ffi.schnorr448_verify(xpub.asSlice(0L, 56L), digest, sig),
                 )
             } finally {
-                Schnorr448Ffi.decaf448_zeroize(seedSeg, seedSeg.byteSize())
-                Schnorr448Ffi.decaf448_zeroize(xprv, xprv.byteSize())
+                Decaf448Ffi.zeroize(seedSeg, seedSeg.byteSize())
+                Decaf448Ffi.zeroize(xprv, xprv.byteSize())
             }
         }
     }
@@ -337,10 +345,10 @@ class Schnorr448FfiTest {
                     skSlice.copyFrom(xprv.asSlice(0L, 56L))
                     assertEquals(
                         DECAF448_OK,
-                        Schnorr448Ffi.decaf448_pubkey_from_seckey(pkSlice, skSlice),
+                        Decaf448Ffi.pubkeyFromSeckey(pkSlice, skSlice),
                     )
-                    Schnorr448Ffi.decaf448_zeroize(xprv, SCHNORR448_XPRV_LAYOUT.byteSize())
-                    Schnorr448Ffi.decaf448_zeroize(seedSeg, seedSeg.byteSize())
+                    Decaf448Ffi.zeroize(xprv, SCHNORR448_XPRV_LAYOUT.byteSize())
+                    Decaf448Ffi.zeroize(seedSeg, seedSeg.byteSize())
                 }
 
                 // Null & count guards.
@@ -593,11 +601,11 @@ class Schnorr448FfiTest {
                     Schnorr448Ffi.schnorr448_verify(aggXpub.asSlice(0L, 56L), digest, aggSig),
                 )
             } finally {
-                Schnorr448Ffi.decaf448_zeroize(sks, sks.byteSize())
-                Schnorr448Ffi.decaf448_zeroize(sortedSks, sortedSks.byteSize())
-                Schnorr448Ffi.decaf448_zeroize(sn0, sn0.byteSize())
-                Schnorr448Ffi.decaf448_zeroize(sn1, sn1.byteSize())
-                Schnorr448Ffi.decaf448_zeroize(snWipe, snWipe.byteSize())
+                Decaf448Ffi.zeroize(sks, sks.byteSize())
+                Decaf448Ffi.zeroize(sortedSks, sortedSks.byteSize())
+                Decaf448Ffi.zeroize(sn0, sn0.byteSize())
+                Decaf448Ffi.zeroize(sn1, sn1.byteSize())
+                Decaf448Ffi.zeroize(snWipe, snWipe.byteSize())
             }
         }
     }

@@ -116,6 +116,8 @@ mkdir -p "$JUNIE_TMPDIR"
 echo "Using JAVA_HOME=$JAVA_HOME"
 echo "Using KOTLINC=$KOTLINC_BIN"
 
+DECAF_KOTLIN_DIR="$REPO_ROOT/deps/decaf448.zig/kotlin"
+DECAF_JAR="$WORK_DIR/decaf448.jar"
 MAIN_JAR="$WORK_DIR/schnorr448.jar"
 TEST_JAR="$WORK_DIR/schnorr448-test.jar"
 JUNIT_STUB_SRC="$WORK_DIR/JUnitJupiterTestStub.kt"
@@ -132,19 +134,38 @@ COMMON_KOTLINC_FLAGS=(-Werror -jvm-target 22)
 "$KOTLINC_BIN" "${COMMON_KOTLINC_FLAGS[@]}" "$JUNIT_STUB_SRC" -d "$JUNIT_STUB_JAR"
 TEST_COMPILE_JARS="$KOTLIN_TEST_JAR:$KOTLIN_TEST_JUNIT5_JAR:$JUNIT_STUB_JAR"
 
-echo "[1/2] Compiling schnorr448..."
+echo "[1/3] Compiling decaf448 dependency..."
+DECAF_LIB_DIR="$WORK_DIR/decaf-lib"
+mkdir -p "$DECAF_LIB_DIR"
+case "$(uname -s)" in
+    Darwin) DECAF_LIB_NAME="libdecaf448.dylib"; DECAF_PIC=(-fPIC) ;;
+    MINGW*|MSYS*|CYGWIN*) DECAF_LIB_NAME="decaf448.dll"; DECAF_PIC=() ;;
+    *) DECAF_LIB_NAME="libdecaf448.so"; DECAF_PIC=(-fPIC) ;;
+esac
+ZIG_LOCAL_CACHE_DIR="$WORK_DIR/zig-lc" ZIG_GLOBAL_CACHE_DIR="$WORK_DIR/zig-gc" \
+    "${ZIG:-zig}" build-lib -dynamic -OReleaseFast "${DECAF_PIC[@]}" \
+    "-femit-bin=$DECAF_LIB_DIR/$DECAF_LIB_NAME" \
+    "-Mroot=$REPO_ROOT/deps/decaf448.zig/src/c_api.zig"
+export DECAF448_LIB_DIR="$DECAF_LIB_DIR"
+
 "$KOTLINC_BIN" "${COMMON_KOTLINC_FLAGS[@]}" \
+    "$DECAF_KOTLIN_DIR"/src/main/kotlin/io/cyphernet/decaf448/*.kt \
+    -d "$DECAF_JAR"
+
+echo "[2/3] Compiling schnorr448..."
+"$KOTLINC_BIN" "${COMMON_KOTLINC_FLAGS[@]}" \
+    -cp "$DECAF_JAR" \
     "$KOTLIN_DIR"/src/main/kotlin/org/lnpbp/schnorr448/*.kt \
     -d "$MAIN_JAR"
 
-echo "[2/2] Compiling schnorr448 tests..."
+echo "[3/3] Compiling schnorr448 tests..."
 "$KOTLINC_BIN" "${COMMON_KOTLINC_FLAGS[@]}" \
-    -cp "$MAIN_JAR:$TEST_COMPILE_JARS" \
+    -cp "$DECAF_JAR:$MAIN_JAR:$TEST_COMPILE_JARS" \
     "-Xfriend-paths=$MAIN_JAR" \
     "$KOTLIN_DIR"/src/test/kotlin/org/lnpbp/schnorr448/*.kt \
     -d "$TEST_JAR"
 
-RUNTIME_CP="$KOTLIN_STDLIB_JAR:$KOTLIN_TEST_JAR:$JUNIT_STUB_JAR:$MAIN_JAR:$TEST_JAR"
+RUNTIME_CP="$KOTLIN_STDLIB_JAR:$KOTLIN_TEST_JAR:$JUNIT_STUB_JAR:$DECAF_JAR:$MAIN_JAR:$TEST_JAR"
 
 echo "Running test suite (on-demand Zig native library build)..."
 (

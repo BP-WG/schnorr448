@@ -30,6 +30,27 @@ pub const SecretKey = decaf448.SecretKey;
 pub const PublicKey = decaf448.PublicKey;
 /// Canonical 56-byte little-endian additive tweak encoding a scalar in `[0, l - 1]`.
 pub const Tweak = decaf448.Tweak;
+/// Validated Decaf448 key pair caching `public_key = derivePublicKey(secret_key)`.
+pub const KeyPair = decaf448.KeyPair;
+/// Naming alias matching `Keypair` across language bindings.
+pub const Keypair = decaf448.Keypair;
+/// Lexicographically ordered pair of Decaf448 public keys (`lo <= hi`).
+pub const OrderedPublicKeys = decaf448.OrderedPublicKeys;
+
+/// Validates that `sk` is a canonical non-zero secret key in `[1, l - 1]`.
+pub const validateSecretKey = decaf448.validateSecretKey;
+/// Validates that `pk` is a canonical non-identity Decaf448 public key.
+pub const validatePublicKey = decaf448.validatePublicKey;
+/// Derives the canonical 56-byte public key `P = x * G` from a secret key `sk`.
+pub const derivePublicKey = decaf448.derivePublicKey;
+/// Computes the additively tweaked secret key `(sk + tweak) mod l`.
+pub const tweakAddSecret = decaf448.tweakAddSecret;
+/// Computes the additively tweaked public key `P + tweak * G`.
+pub const tweakAddPublic = decaf448.tweakAddPublic;
+/// Branchlessly orders two 56-byte public keys in ascending lexicographical order.
+pub const orderPublicKeys = decaf448.orderPublicKeys;
+/// Securely wipes all bytes in `buf` using volatile writes.
+pub const zeroize = decaf448.zeroize;
 
 /// Unified error set returned by Schnorr, BIP-32, and MuSig2* operations.
 pub const Error = schnorr.Error || bip32.Error || musig2.Error;

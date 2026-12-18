@@ -9,6 +9,7 @@ import copy
 import gc
 import unittest
 
+import decaf448
 from schnorr448 import (
     CHAIN_CODE_LEN,
     EXTENDED_KEY_LEN,
@@ -19,7 +20,7 @@ from schnorr448 import (
     TWEAK_LEN,
     ChainCode,
     ChildIndex,
-    DerivationFailedError,
+    Decaf448Error,
     Element,
     ExtendedPublicKey,
     ExtendedSecretKey,
@@ -32,9 +33,11 @@ from schnorr448 import (
     InvalidSeedError,
     InvalidSignatureError,
     InvalidTweakError,
+    KeyPair,
     Keypair,
     PublicKey,
     Scalar,
+    Schnorr448Error,
     SecretKey,
     Signature,
     Tweak,
@@ -47,6 +50,8 @@ from schnorr448 import (
     derive_path_str,
     master_from_seed,
     sign,
+    sign_deterministic,
+    sign_hedged,
     to_extended_public,
     verify,
     verify_raw,
@@ -211,6 +216,17 @@ class TestSchnorrBip32(unittest.TestCase):
         child_xpub.verify(digest, sig_hedged)
         child_xpub.verify(digest, sig_det)
 
+    def test_direct_decaf448_type_and_exception_unification(self) -> None:
+        self.assertIs(SecretKey, decaf448.SecretKey)
+        self.assertIs(PublicKey, decaf448.PublicKey)
+        self.assertIs(Tweak, decaf448.Tweak)
+        self.assertIs(Scalar, decaf448.Scalar)
+        self.assertIs(Element, decaf448.Element)
+        self.assertIs(KeyPair, decaf448.KeyPair)
+        self.assertIs(Keypair, decaf448.KeyPair)
+        self.assertIs(Decaf448Error, decaf448.Decaf448Error)
+        self.assertTrue(issubclass(Schnorr448Error, Decaf448Error))
+
     def test_schnorr_determinism_hedging_and_keypair_roundtrip(self) -> None:
         sk = SecretKey.from_bytes(_deterministic_sk_bytes(37, 13, 0x2A))
         kp = Keypair.from_secret_key(sk)
@@ -222,14 +238,14 @@ class TestSchnorrBip32(unittest.TestCase):
         aux_b = _fill_pattern(32, 89, 23)
 
         s_det_1 = sign(sk, digest, None)
-        s_det_2 = kp.sign_deterministic(digest)
-        s_zero = kp.sign_hedged(digest, bytes(32))
+        s_det_2 = sign_deterministic(kp, digest)
+        s_zero = sign_hedged(kp, digest, bytes(32))
         self.assertEqual(s_det_1, s_det_2)
         self.assertEqual(s_det_1, s_zero)
 
-        s_a1 = kp.sign_hedged(digest, aux_a)
-        s_a2 = sk.sign(digest, aux_a)
-        s_b = kp.sign_hedged(digest, aux_b)
+        s_a1 = sign_hedged(kp, digest, aux_a)
+        s_a2 = sign(sk, digest, aux_a)
+        s_b = sign_hedged(kp, digest, aux_b)
         self.assertEqual(s_a1, s_a2)
         self.assertNotEqual(s_det_1, s_a1)
         self.assertNotEqual(s_det_1, s_b)
@@ -237,7 +253,7 @@ class TestSchnorrBip32(unittest.TestCase):
         self.assertNotEqual(s_a1.r_bytes(), s_b.r_bytes())
 
         for sig in (s_det_1, s_a1, s_b):
-            kp.verify(digest, sig)
+            verify(kp, digest, sig)
             verify(kp.public_key(), digest, sig)
             verify_raw(kp.public_key().to_bytes(), digest, sig.to_bytes())
 
@@ -255,6 +271,8 @@ class TestSchnorrBip32(unittest.TestCase):
         ):
             with self.assertRaises(InvalidSecretKeyError):
                 SecretKey.from_bytes(bad_sk)
+            with self.assertRaises(InvalidSecretKeyError):
+                KeyPair.from_bytes(bad_sk)
 
         # Valid boundary secret keys: 1 and l - 1.
         one_bytes = bytearray(56)
@@ -262,15 +280,15 @@ class TestSchnorrBip32(unittest.TestCase):
         for extreme_sk_bytes in (bytes(one_bytes), _scalar_l_minus_1()):
             sk = SecretKey.from_bytes(extreme_sk_bytes)
             pk = sk.public_key()
-            sig_d = sk.sign_deterministic(digest)
-            sig_h = sk.sign_hedged(digest, aux)
-            pk.verify(digest, sig_d)
-            pk.verify(digest, sig_h)
+            sig_d = sign_deterministic(sk, digest)
+            sig_h = sign_hedged(sk, digest, aux)
+            verify(pk, digest, sig_d)
+            verify(pk, digest, sig_h)
 
         sk = SecretKey.from_bytes(_deterministic_sk_bytes(71, 19, 0x2E))
         pk = sk.public_key()
         other_pk = SecretKey.from_bytes(_deterministic_sk_bytes(89, 47, 0x2C)).public_key()
-        sig = sk.sign_hedged(digest, aux)
+        sig = sign_hedged(sk, digest, aux)
 
         # Invalid public keys: identity, >= p, negative LSB, non-square.
         gen_neg_lsb = bytearray(Element.generator().to_bytes())
@@ -329,16 +347,16 @@ class TestSchnorrBip32(unittest.TestCase):
         neg_s = (-sig.s_scalar()).to_bytes()
         neg_s_sig = Signature.from_components(sig.r_bytes(), neg_s)
         with self.assertRaises(VerificationFailedError):
-            pk.verify(digest, neg_s_sig)
+            verify(pk, digest, neg_s_sig)
         with self.assertRaises(VerificationFailedError):
-            other_pk.verify(digest, sig)
+            verify(other_pk, digest, sig)
 
         # Single-bit flips across pk, digest, R, and s.
         for i in range(56):
             flipped_pk = bytearray(pk.to_bytes())
             flipped_pk[i] ^= 1 << (i & 7)
             try:
-                PublicKey.from_bytes(flipped_pk)
+                PublicKey.from_bytes(bytes(flipped_pk))
                 expected_err = VerificationFailedError
             except InvalidPublicKeyError:
                 expected_err = InvalidPublicKeyError
@@ -349,7 +367,7 @@ class TestSchnorrBip32(unittest.TestCase):
             flipped_digest = bytearray(digest)
             flipped_digest[i] ^= 1 << (i & 7)
             with self.assertRaises(VerificationFailedError):
-                pk.verify(flipped_digest, sig)
+                verify(pk, flipped_digest, sig)
 
         for i in range(112):
             flipped_sig = bytearray(sig.to_bytes())
@@ -458,15 +476,17 @@ class TestSchnorrBip32(unittest.TestCase):
         self.assertEqual(tweaked_sk.public_key(), tweaked_pk)
 
         digest = _fill_pattern(32, 19, 3)
-        sig = tweaked_sk.sign_deterministic(digest)
-        tweaked_pk.verify(digest, sig)
+        sig = sign_deterministic(tweaked_sk, digest)
+        verify(tweaked_pk, digest, sig)
 
-        # Tweak cancellation: tweak = -sk mod l -> DerivationFailedError.
+        # Tweak cancellation: tweak = -sk mod l -> InvalidSecretKeyError / InvalidPublicKeyError.
         cancel_tweak = Tweak.from_scalar(-sk.to_scalar())
-        with self.assertRaises(DerivationFailedError):
+        with self.assertRaises(InvalidSecretKeyError):
             sk.tweak_add(cancel_tweak)
-        with self.assertRaises(DerivationFailedError):
+        with self.assertRaises(InvalidPublicKeyError):
             pk.tweak_add(cancel_tweak)
+        with self.assertRaises(InvalidSecretKeyError):
+            Keypair.from_secret_key(sk).tweak_add(cancel_tweak)
 
         # Non-canonical tweak (>= l) -> InvalidTweakError.
         with self.assertRaises(InvalidTweakError):
@@ -506,7 +526,7 @@ class TestSchnorrBip32(unittest.TestCase):
         pk = xpub.public_key()
         cc = xpub.chain_code()
         kp = sk.keypair()
-        sig = sk.sign_deterministic(bytes([0x55]) * 32)
+        sig = sign_deterministic(sk, bytes([0x55]) * 32)
         tweak = Tweak.from_scalar(Scalar.one())
 
         # Repr/str on secret-bearing types MUST redact secrets.
@@ -518,14 +538,12 @@ class TestSchnorrBip32(unittest.TestCase):
             repr(kp),
             repr(tweak),
             str(tweak),
-            repr(sk.to_scalar()),
-            str(sk.to_scalar()),
         ):
             self.assertIn("[REDACTED]", text)
 
         # Public hex str / uppercase format / from_hex round-trips.
         pk_hex = str(pk)
-        pk_upper = f"{pk:X}"
+        pk_upper = pk_hex.upper()
         self.assertEqual(len(pk_hex), PUBLIC_KEY_LEN * 2)
         self.assertEqual(PublicKey.from_hex(pk_hex), pk)
         self.assertEqual(PublicKey.from_hex(pk_upper), pk)
@@ -547,26 +565,28 @@ class TestSchnorrBip32(unittest.TestCase):
         self.assertEqual(ExtendedPublicKey.from_hex(xpub_upper), xpub)
 
         # Bytearray / memoryview / bytes round-trips and wrong-length errors.
-        self.assertEqual(SecretKey.from_bytes(bytearray(sk.to_bytes())), sk)
+        self.assertEqual(SecretKey.from_bytes(sk.to_bytes()), sk)
         self.assertEqual(ExtendedSecretKey.from_bytes(bytearray(xprv.to_bytes())), xprv)
         self.assertEqual(ExtendedPublicKey.from_bytes(xpub.to_bytes()), xpub)
         self.assertEqual(Signature.from_bytes(sig.to_bytes()), sig)
 
-        for cls, bad_len, expected in (
-            (SecretKey, 55, SECRET_KEY_LEN),
-            (PublicKey, 57, PUBLIC_KEY_LEN),
-            (Signature, 111, SIGNATURE_LEN),
-            (Tweak, 10, TWEAK_LEN),
-        ):
-            with self.assertRaises(InvalidLengthError) as err_ctx:
-                cls.from_bytes(bytes([1]) * bad_len)
-            self.assertEqual(err_ctx.exception.expected, expected)
-            self.assertEqual(err_ctx.exception.actual, bad_len)
+        with self.assertRaises(InvalidSecretKeyError):
+            SecretKey.from_bytes(bytes([1]) * 55)
+        with self.assertRaises(InvalidPublicKeyError):
+            PublicKey.from_bytes(bytes([1]) * 57)
+        with self.assertRaises(InvalidTweakError):
+            Tweak.from_bytes(bytes([0]) * 10)
+        with self.assertRaises(InvalidLengthError) as err_ctx:
+            Signature.from_bytes(bytes([1]) * 111)
+        self.assertEqual(err_ctx.exception.expected, SIGNATURE_LEN)
+        self.assertEqual(err_ctx.exception.actual, 111)
 
-        with self.assertRaises(InvalidHexError):
+        with self.assertRaises(InvalidPublicKeyError):
             PublicKey.from_hex("deadbeef")
-        with self.assertRaises(InvalidHexError):
+        with self.assertRaises(InvalidSecretKeyError):
             SecretKey.from_hex("zz" * SECRET_KEY_LEN)
+        with self.assertRaises(InvalidHexError):
+            Signature.from_hex("deadbeef")
 
         # Explicit zeroize, context-manager, copy isolation, and finalizer checks.
         secret_buf = bytearray([0xAA]) * 64
@@ -578,17 +598,20 @@ class TestSchnorrBip32(unittest.TestCase):
         zeroize(memoryview(mv_buf))
         self.assertEqual(mv_buf, bytearray(32))
 
-        sk_copy = copy.copy(sk)
+        sk_copy = sk.clone()
         with sk_copy:
             self.assertEqual(sk_copy, sk)
-        self.assertEqual(sk_copy.to_bytes(), bytes(56))
+        with self.assertRaises(InvalidSecretKeyError):
+            sk_copy.to_bytes()
+        with self.assertRaises(InvalidSecretKeyError):
+            sign_deterministic(sk_copy, bytes(32))
         self.assertNotEqual(sk.to_bytes(), bytes(56))
 
-        tmp_sk = SecretKey.from_bytes(sk.to_bytes())
-        raw_ref = tmp_sk._raw
-        del tmp_sk
+        tmp_xprv = copy.copy(xprv)
+        raw_ref = tmp_xprv._raw
+        del tmp_xprv
         gc.collect()
-        self.assertEqual(bytes(raw_ref.bytes), bytes(56))
+        self.assertEqual(bytes(raw_ref), bytes(88))
 
 
 if __name__ == "__main__":

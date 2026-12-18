@@ -2,16 +2,19 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import util from 'node:util';
 
+import * as rawDecaf448 from 'decaf448';
 import {
   CHAIN_CODE_LEN,
   ChainCode,
   ChildIndex,
+  Decaf448Error,
   EXTENDED_KEY_LEN,
   Element,
   ErrorCode,
   ExtendedPublicKey,
   ExtendedSecretKey,
   HARDENED_BIT,
+  KeyPair,
   Keypair,
   PUBLIC_KEY_LEN,
   PublicKey,
@@ -151,7 +154,7 @@ function invalidElemNonSquare() {
 
 function expectErrCode(fn, expectedCode, expectedDetails = undefined) {
   assert.throws(fn, (err) => {
-    assert.ok(err instanceof Schnorr448Error, `expected Schnorr448Error, got ${err}`);
+    assert.ok(err instanceof Decaf448Error, `expected Decaf448Error, got ${err}`);
     assert.equal(err.code, expectedCode);
     if (expectedDetails?.expected !== undefined) {
       assert.equal(err.expected, expectedDetails.expected);
@@ -162,6 +165,21 @@ function expectErrCode(fn, expectedCode, expectedDetails = undefined) {
     return true;
   });
 }
+
+test('decaf448_direct_type_and_error_unification', () => {
+  assert.equal(SecretKey, rawDecaf448.SecretKey);
+  assert.equal(PublicKey, rawDecaf448.PublicKey);
+  assert.equal(Tweak, rawDecaf448.Tweak);
+  assert.equal(Scalar, rawDecaf448.Scalar);
+  assert.equal(Element, rawDecaf448.Element);
+  assert.equal(KeyPair, rawDecaf448.KeyPair);
+  assert.equal(Keypair, rawDecaf448.KeyPair);
+  assert.equal(Decaf448Error, rawDecaf448.Decaf448Error);
+
+  const protoErr = new Schnorr448Error(ErrorCode.INVALID_SIGNATURE);
+  assert.ok(protoErr instanceof Schnorr448Error);
+  assert.ok(protoErr instanceof Decaf448Error);
+});
 
 test('matches_independent_python_rfc9496_bip32_schnorr_oracle', () => {
   const seed = Uint8Array.from({ length: 32 }, (_, i) => i);
@@ -475,10 +493,11 @@ test('homomorphic_tweaking_and_cancellation', () => {
   const sig = tweakedSk.signDeterministic(digest);
   tweakedPk.verify(digest, sig);
 
-  // Tweak cancellation: tweak = -sk mod l -> DERIVATION_FAILED.
+  // Tweak cancellation: tweak = -sk mod l -> INVALID_SECRET_KEY / INVALID_PUBLIC_KEY.
   const cancelTweak = Tweak.fromScalar(sk.toScalar().neg());
-  expectErrCode(() => sk.tweakAdd(cancelTweak), ErrorCode.DERIVATION_FAILED);
-  expectErrCode(() => pk.tweakAdd(cancelTweak), ErrorCode.DERIVATION_FAILED);
+  expectErrCode(() => sk.tweakAdd(cancelTweak), ErrorCode.INVALID_SECRET_KEY);
+  expectErrCode(() => pk.tweakAdd(cancelTweak), ErrorCode.INVALID_PUBLIC_KEY);
+  expectErrCode(() => Keypair.fromSecretKey(sk).tweakAdd(cancelTweak), ErrorCode.INVALID_SECRET_KEY);
 
   // Non-canonical tweak (>= l) -> INVALID_TWEAK.
   expectErrCode(() => Tweak.fromBytes(scalarL()), ErrorCode.INVALID_TWEAK);
@@ -591,5 +610,9 @@ test('serialization_hex_formatting_and_secret_redaction', () => {
 
   const skDispose = sk.clone();
   skDispose[Symbol.dispose]();
-  assert.deepEqual(skDispose.toBytes(), new Uint8Array(56));
+  expectErrCode(() => skDispose.toBytes(), ErrorCode.INVALID_SECRET_KEY);
+  expectErrCode(
+    () => skDispose.signDeterministic(new Uint8Array(32).fill(0x55)),
+    ErrorCode.INVALID_SECRET_KEY,
+  );
 });

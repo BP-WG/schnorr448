@@ -5,6 +5,7 @@ members = [
 ]
 exclude = [
     "deps/decaf448.zig/rust",
+    "deps/decaf448.zig/python",
 ]
 resolver = "3"
 

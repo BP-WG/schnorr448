@@ -79,17 +79,10 @@ for entry in "${VARIANTS[@]}"; do
     echo "Building static library variant: $vdir ($ztarget)..."
     mkdir -p "$BUNDLE_DIR/$vdir/include"
 
-    decaf_obj="$WORK_DIR/decaf448-$vdir.o"
     out_archive="$BUNDLE_DIR/$vdir/libcschnorr448.a"
-
-    "$ZIG_BIN" build-obj "-O$OPTIMIZE" -fstrip -fPIC \
-        -target "$ztarget" \
-        "-femit-bin=$decaf_obj" \
-        "-Mroot=$DECAF_ROOT/src/c_api.zig"
 
     "$ZIG_BIN" build-lib -static \
         "-femit-bin=$out_archive" \
-        "$decaf_obj" \
         --dep decaf448 \
         "-O$OPTIMIZE" -fstrip -fPIC -target "$ztarget" \
         "-Mroot=$PROTO_SRC/c_api.zig" \

@@ -1,13 +1,13 @@
 # `schnorr448` for Kotlin/JVM
 
-Zero-dependency Kotlin/JVM wrapper for `libschnorr448` and `libdecaf448` built on the finalized OpenJDK 22+ **Project Panama Foreign Function & Memory API** (`java.lang.foreign.*`):
+Kotlin/JVM wrapper for `libschnorr448` built on top of `io.cyphernet:decaf448:0.2.0` and the finalized OpenJDK 22+ **Project Panama Foreign Function & Memory API** (`java.lang.foreign.*`):
 
 - **Hedged deterministic SHA-256 Schnorr signatures** (`112`-byte `R || s` over `32`-byte digests)
 - **HMAC-SHA256 BIP-32-like hierarchical key derivation** (`88`-byte `ExtendedSecretKey` / `ExtendedPublicKey` with homomorphic non-hardened public derivation)
 - **MuSig2\*** ($n$-of-$n$ two-round Schnorr multi-signatures modeled on BIP-0327, including BIP-32 aggregate key tweaking, counter-mode nonces, and stateless `deterministicSign`)
 - **RFC 9496 Decaf448** prime-order scalar and group primitives (`Scalar`, `Element`)
 
-All cryptographic arithmetic, encoding validation, transcript hashing, and dead-store-resistant wiping (`decaf448_zeroize`) execute in the freestanding Zig C ABI libraries with zero JNI glue, zero JNA, and zero third-party Maven dependencies.
+All cryptographic arithmetic, encoding validation, transcript hashing, and dead-store-resistant wiping (`decaf448_zeroize`) execute in the freestanding Zig C ABI libraries with zero JNI glue and zero JNA, re-exporting `io.cyphernet:decaf448:0.2.0` transitively via `api(...)`.
 
 ## Architecture & Maven Coordinates
 
@@ -62,7 +62,7 @@ ExtendedSecretKey.masterFromSeed(seed).use { master ->
 ### Standalone Test & Packaging (Zero Network / No Gradle Daemon)
 
 ```bash
-# Compile with -Werror and run all 24 tests
+# Compile with -Werror and run all 25 tests
 ./kotlin/scripts/test.sh
 
 # Build & sign a Sonatype Maven Central Portal deployment bundle

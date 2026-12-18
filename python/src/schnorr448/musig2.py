@@ -8,25 +8,41 @@ from dataclasses import dataclass
 from typing import Any, List, Sequence, Tuple
 import weakref
 
+from decaf448 import (
+    ELEMENT_LEN,
+    PUBLIC_KEY_LEN,
+    TWEAK_LEN,
+    Element,
+    PublicKey,
+    Scalar,
+    SecretKey,
+    Tweak,
+    sort_public_keys,
+)
+
 from . import _ffi as ffi
-from .decaf448 import ELEMENT_LEN, SCALAR_LEN, Scalar
 from .error import (
     InvalidContextError,
     InvalidExtraInputError,
     InvalidNonceError,
     InvalidPartialSigError,
     InvalidSignerCountError,
-    InvalidTweakError,
+    _ProtoInvalidTweakError,
     from_proto_status,
 )
-from .keys import PUBLIC_KEY_LEN, TWEAK_LEN, PublicKey, SecretKey, Tweak
 from .schnorr import AUX_RAND_LEN, DIGEST_LEN, Signature
 from .util import (
     BytesLike,
+    ct_eq,
+    ct_is_zero,
     decode_hex,
     fmt_hex_lower,
     fmt_hex_upper,
+    is_valid_decaf,
     require_bytes_like,
+    stage_pubkey,
+    stage_seckey,
+    stage_tweak,
     zeroize,
 )
 
@@ -71,7 +87,7 @@ class SecNonce:
         """Return the signer ``PublicKey`` bound to this secret nonce at generation time."""
         if self._consumed:
             raise InvalidNonceError()
-        return PublicKey._from_raw_copy(self._raw.pk)
+        return PublicKey.from_bytes(bytes(self._raw.pk.bytes))
 
     def zeroize(self) -> None:
         """Explicitly wipe all 168 secret nonce bytes and mark this nonce as consumed."""
@@ -121,10 +137,8 @@ class PubNonce:
     def from_bytes(cls, data: BytesLike) -> PubNonce:
         """Validate and construct a ``PubNonce`` from 112 bytes (``R1 || R2``)."""
         mv = require_bytes_like(data, PUBNONCE_LEN)
-        r1 = ffi.decaf448_pubkey_t.from_buffer_copy(mv[:PUBLIC_KEY_LEN])
-        r2 = ffi.decaf448_pubkey_t.from_buffer_copy(mv[PUBLIC_KEY_LEN:])
-        r1_ok = ffi.decaf448_pubkey_validate(ctypes.byref(r1)) == ffi.DECAF448_OK
-        r2_ok = ffi.decaf448_pubkey_validate(ctypes.byref(r2)) == ffi.DECAF448_OK
+        r1_ok = is_valid_decaf(PublicKey.validate, mv[:PUBLIC_KEY_LEN])
+        r2_ok = is_valid_decaf(PublicKey.validate, mv[PUBLIC_KEY_LEN:])
         if not r1_ok or not r2_ok:
             raise InvalidNonceError()
         return cls(ffi.schnorr448_musig2_pubnonce_t.from_buffer_copy(mv))
@@ -215,10 +229,8 @@ class AggNonce:
     def from_bytes(cls, data: BytesLike) -> AggNonce:
         """Validate and construct an ``AggNonce`` from 112 bytes (``R1 || R2``)."""
         mv = require_bytes_like(data, AGGNONCE_LEN)
-        r1 = ffi.decaf448_element_t.from_buffer_copy(mv[:ELEMENT_LEN])
-        r2 = ffi.decaf448_element_t.from_buffer_copy(mv[ELEMENT_LEN:])
-        r1_ok = ffi.decaf448_element_validate(ctypes.byref(r1)) == ffi.DECAF448_OK
-        r2_ok = ffi.decaf448_element_validate(ctypes.byref(r2)) == ffi.DECAF448_OK
+        r1_ok = is_valid_decaf(Element.validate, mv[:ELEMENT_LEN])
+        r2_ok = is_valid_decaf(Element.validate, mv[ELEMENT_LEN:])
         if not r1_ok or not r2_ok:
             raise InvalidNonceError()
         return cls(ffi.schnorr448_musig2_aggnonce_t.from_buffer_copy(mv))
@@ -309,8 +321,7 @@ class PartialSignature:
     def from_bytes(cls, data: BytesLike) -> PartialSignature:
         """Validate and construct a ``PartialSignature`` from 56 little-endian bytes."""
         mv = require_bytes_like(data, PARTIAL_SIG_LEN)
-        s = ffi.decaf448_scalar_t.from_buffer_copy(mv)
-        if ffi.decaf448_scalar_validate(ctypes.byref(s)) != ffi.DECAF448_OK:
+        if not is_valid_decaf(Scalar.validate, mv):
             raise InvalidPartialSigError()
         return cls(ffi.schnorr448_musig2_psig_t.from_buffer_copy(mv))
 
@@ -409,22 +420,26 @@ class KeyAggContext:
         """Apply a plain additive ``Tweak`` (``Q' = Q + t * G``, ``tacc' = (tacc + t) mod l``)."""
         if not isinstance(tweak, Tweak):
             raise TypeError(f"expected Tweak, got {type(tweak).__name__}")
+        raw_tw = stage_tweak(tweak)
         out = ffi.schnorr448_musig2_keyagg_ctx_t()
-        rc = ffi.schnorr448_musig2_apply_tweak(
-            ctypes.byref(out), ctypes.byref(self._raw), ctypes.byref(tweak._raw)
-        )
-        if rc != ffi.SCHNORR448_OK:
-            zeroize(out.tweak_acc)
-            raise from_proto_status(rc, key_is_public=True)
-        return KeyAggContext(out)
+        try:
+            rc = ffi.schnorr448_musig2_apply_tweak(
+                ctypes.byref(out), ctypes.byref(self._raw), ctypes.byref(raw_tw)
+            )
+            if rc != ffi.SCHNORR448_OK:
+                zeroize(out.tweak_acc)
+                raise from_proto_status(rc, key_is_public=True)
+            return KeyAggContext(out)
+        finally:
+            zeroize(raw_tw)
 
     def aggregate_public_key(self) -> PublicKey:
         """Return the current (possibly tweaked) aggregate ``PublicKey`` ``Q``."""
-        return PublicKey._from_raw_copy(self._raw.agg_pubkey)
+        return PublicKey.from_bytes(bytes(self._raw.agg_pubkey.bytes))
 
     def tweak_acc(self) -> Tweak:
         """Return the accumulated additive ``Tweak`` scalar ``tacc`` mod ``l``."""
-        return Tweak._from_raw_copy(self._raw.tweak_acc)
+        return Tweak.from_bytes(bytes(self._raw.tweak_acc.bytes))
 
     def keyagg_list_hash(self) -> bytes:
         """Return the 32-byte tagged SHA-256 hash ``L`` of the participant public-key list."""
@@ -446,31 +461,13 @@ class KeyAggContext:
     def from_bytes(cls, data: BytesLike) -> KeyAggContext:
         """Validate and deserialize a ``KeyAggContext`` from 200 bytes."""
         mv = require_bytes_like(data, KEYAGG_CTX_LEN)
-        raw = ffi.schnorr448_musig2_keyagg_ctx_t.from_buffer_copy(mv)
-
-        pk_ok = (
-            ffi.decaf448_pubkey_validate(ctypes.byref(raw.agg_pubkey))
-            == ffi.DECAF448_OK
-        )
-        tacc_scalar = ffi.decaf448_scalar_t.from_buffer_copy(raw.tweak_acc)
-        tacc_ok = (
-            ffi.decaf448_scalar_validate(ctypes.byref(tacc_scalar)) == ffi.DECAF448_OK
-        )
-        zeroize(tacc_scalar)
-
-        second_bytes = bytes(raw.second_key)
-        if second_bytes == bytes(PUBLIC_KEY_LEN):
-            second_ok = True
-        else:
-            sk2 = ffi.decaf448_pubkey_t.from_buffer_copy(second_bytes)
-            second_ok = (
-                ffi.decaf448_pubkey_validate(ctypes.byref(sk2)) == ffi.DECAF448_OK
-            )
-
+        pk_ok = is_valid_decaf(PublicKey.validate, mv[:56])
+        tacc_ok = is_valid_decaf(Tweak.validate, mv[56:112])
+        second_slice = mv[144:200]
+        second_ok = ct_is_zero(second_slice) or is_valid_decaf(PublicKey.validate, second_slice)
         if not pk_ok or not tacc_ok or not second_ok:
-            zeroize(raw.tweak_acc)
             raise InvalidContextError()
-        return cls(raw)
+        return cls(ffi.schnorr448_musig2_keyagg_ctx_t.from_buffer_copy(mv))
 
     from_slice = from_bytes
 
@@ -483,7 +480,7 @@ class KeyAggContext:
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, KeyAggContext):
             return NotImplemented
-        return self.to_bytes() == other.to_bytes()
+        return ct_eq(self.to_bytes(), other.to_bytes())
 
     def __hash__(self) -> int:
         return hash(self.to_bytes())
@@ -545,7 +542,7 @@ class Session:
 
     def nonce_coeff(self) -> Scalar:
         """Return the nonce binding coefficient ``b`` as a ``Scalar``."""
-        return Scalar._from_raw_copy(self._raw.nonce_coeff)
+        return Scalar.from_bytes(bytes(self._raw.nonce_coeff.bytes))
 
     def nonce_coeff_bytes(self) -> bytes:
         """Return the 56-byte canonical nonce binding coefficient ``b``."""
@@ -553,11 +550,11 @@ class Session:
 
     def final_nonce(self) -> PublicKey:
         """Return the final effective nonce commitment ``R`` for this signing session."""
-        return PublicKey._from_raw_copy(self._raw.final_nonce)
+        return PublicKey.from_bytes(bytes(self._raw.final_nonce.bytes))
 
     def challenge(self) -> Scalar:
         """Return the Schnorr challenge scalar ``e`` as a ``Scalar``."""
-        return Scalar._from_raw_copy(self._raw.challenge)
+        return Scalar.from_bytes(bytes(self._raw.challenge.bytes))
 
     def challenge_bytes(self) -> bytes:
         """Return the 56-byte canonical Schnorr challenge scalar ``e``."""
@@ -577,16 +574,20 @@ class Session:
                 raise TypeError(f"expected SecretKey, got {type(sk).__name__}")
             if was_consumed:
                 raise InvalidNonceError()
-            out = ffi.schnorr448_musig2_psig_t()
-            rc = ffi.schnorr448_musig2_partial_sign(
-                ctypes.byref(out),
-                ctypes.byref(secnonce._raw),
-                ctypes.byref(sk._raw),
-                ctypes.byref(self._raw),
-            )
-            if rc != ffi.SCHNORR448_OK:
-                raise from_proto_status(rc, key_is_public=False)
-            return PartialSignature(out)
+            raw_sk = stage_seckey(sk)
+            try:
+                out = ffi.schnorr448_musig2_psig_t()
+                rc = ffi.schnorr448_musig2_partial_sign(
+                    ctypes.byref(out),
+                    ctypes.byref(secnonce._raw),
+                    ctypes.byref(raw_sk),
+                    ctypes.byref(self._raw),
+                )
+                if rc != ffi.SCHNORR448_OK:
+                    raise from_proto_status(rc, key_is_public=False)
+                return PartialSignature(out)
+            finally:
+                zeroize(raw_sk)
         finally:
             secnonce.zeroize()
 
@@ -603,10 +604,11 @@ class Session:
             raise TypeError(f"expected PubNonce, got {type(pubnonce).__name__}")
         if not isinstance(pk, PublicKey):
             raise TypeError(f"expected PublicKey, got {type(pk).__name__}")
+        raw_pk = stage_pubkey(pk)
         rc = ffi.schnorr448_musig2_partial_verify(
             ctypes.byref(psig._raw),
             ctypes.byref(pubnonce._raw),
-            ctypes.byref(pk._raw),
+            ctypes.byref(raw_pk),
             ctypes.byref(self._raw),
         )
         if rc != ffi.SCHNORR448_OK:
@@ -676,20 +678,12 @@ def sort_pubkeys(pubkeys: Sequence[PublicKey]) -> List[PublicKey]:
     in-place matching Rust's ``sort_pubkeys(&mut [PublicKey])``, and the sorted list
     is also returned.
     """
+    if isinstance(pubkeys, (bytes, bytearray, memoryview, str)):
+        raise TypeError("expected Sequence[PublicKey] for pubkeys")
     count = len(pubkeys)
     if count == 0 or count > _U32_MAX:
         raise InvalidSignerCountError()
-    arr = (ffi.decaf448_pubkey_t * count)()
-    for i, pk in enumerate(pubkeys):
-        if not isinstance(pk, PublicKey):
-            raise TypeError(f"expected PublicKey at index {i}, got {type(pk).__name__}")
-        arr[i] = ffi.decaf448_pubkey_t.from_buffer_copy(pk._raw)
-
-    rc = ffi.schnorr448_musig2_key_sort(arr, count)
-    if rc != ffi.SCHNORR448_OK:
-        raise from_proto_status(rc, key_is_public=True)
-
-    sorted_list = [PublicKey._from_raw_copy(arr[i]) for i in range(count)]
+    sorted_list = sort_public_keys(pubkeys)
     if isinstance(pubkeys, MutableSequence):
         pubkeys[:] = sorted_list
     return sorted_list
@@ -704,7 +698,7 @@ def key_agg(pubkeys: Sequence[PublicKey]) -> KeyAggContext:
     for i, pk in enumerate(pubkeys):
         if not isinstance(pk, PublicKey):
             raise TypeError(f"expected PublicKey at index {i}, got {type(pk).__name__}")
-        arr[i] = ffi.decaf448_pubkey_t.from_buffer_copy(pk._raw)
+        arr[i] = stage_pubkey(pk)
 
     out = ffi.schnorr448_musig2_keyagg_ctx_t()
     rc = ffi.schnorr448_musig2_key_agg(ctypes.byref(out), arr, count)
@@ -749,6 +743,9 @@ def nonce_gen(
             extra_buf = (ctypes.c_uint8 * extra_len).from_buffer_copy(mv_extra)
 
     raw_rand = ffi.schnorr448_musig2_session_rand_t.from_buffer_copy(mv_rand)
+    raw_pk = stage_pubkey(pk)
+    raw_agg = stage_pubkey(options.agg_pubkey) if options.agg_pubkey is not None else None
+    raw_sk = stage_seckey(options.seckey) if options.seckey is not None else None
     out_sn = ffi.schnorr448_musig2_secnonce_t()
     out_pn = ffi.schnorr448_musig2_pubnonce_t()
     try:
@@ -756,17 +753,19 @@ def nonce_gen(
             ctypes.byref(out_sn),
             ctypes.byref(out_pn),
             ctypes.byref(raw_rand),
-            ctypes.byref(options.seckey._raw) if options.seckey is not None else None,
-            ctypes.byref(pk._raw),
-            ctypes.byref(options.agg_pubkey._raw)
-            if options.agg_pubkey is not None
-            else None,
+            ctypes.byref(raw_sk) if raw_sk is not None else None,
+            ctypes.byref(raw_pk),
+            ctypes.byref(raw_agg) if raw_agg is not None else None,
             ctypes.byref(raw_digest) if raw_digest is not None else None,
             extra_buf,
             extra_len,
         )
     finally:
         zeroize(raw_rand)
+        if raw_sk is not None:
+            zeroize(raw_sk)
+        if extra_buf is not None:
+            zeroize(extra_buf)
 
     if rc != ffi.SCHNORR448_OK:
         zeroize(out_sn)
@@ -807,19 +806,28 @@ def counter_nonce_gen(
         if extra_len > 0:
             extra_buf = (ctypes.c_uint8 * extra_len).from_buffer_copy(mv_extra)
 
+    raw_sk = stage_seckey(sk)
+    raw_pk = stage_pubkey(pk)
+    raw_agg = stage_pubkey(agg_pubkey) if agg_pubkey is not None else None
     out_sn = ffi.schnorr448_musig2_secnonce_t()
     out_pn = ffi.schnorr448_musig2_pubnonce_t()
-    rc = ffi.schnorr448_musig2_counter_nonce_gen(
-        ctypes.byref(out_sn),
-        ctypes.byref(out_pn),
-        counter,
-        ctypes.byref(sk._raw),
-        ctypes.byref(pk._raw),
-        ctypes.byref(agg_pubkey._raw) if agg_pubkey is not None else None,
-        ctypes.byref(raw_digest) if raw_digest is not None else None,
-        extra_buf,
-        extra_len,
-    )
+    try:
+        rc = ffi.schnorr448_musig2_counter_nonce_gen(
+            ctypes.byref(out_sn),
+            ctypes.byref(out_pn),
+            counter,
+            ctypes.byref(raw_sk),
+            ctypes.byref(raw_pk),
+            ctypes.byref(raw_agg) if raw_agg is not None else None,
+            ctypes.byref(raw_digest) if raw_digest is not None else None,
+            extra_buf,
+            extra_len,
+        )
+    finally:
+        zeroize(raw_sk)
+        if extra_buf is not None:
+            zeroize(extra_buf)
+
     if rc != ffi.SCHNORR448_OK:
         zeroize(out_sn)
         raise from_proto_status(rc, key_is_public=True)
@@ -866,7 +874,7 @@ def deterministic_sign(
     for i, pk in enumerate(pubkeys):
         if not isinstance(pk, PublicKey):
             raise TypeError(f"expected PublicKey at index {i}, got {type(pk).__name__}")
-        pk_arr[i] = ffi.decaf448_pubkey_t.from_buffer_copy(pk._raw)
+        pk_arr[i] = stage_pubkey(pk)
 
     tw_arr: ctypes.Array[ffi.decaf448_tweak_t] | None = None
     tw_count = 0
@@ -875,13 +883,14 @@ def deterministic_sign(
             raise TypeError("expected Sequence[Tweak] for tweaks")
         tw_count = len(tweaks)
         if tw_count > _U32_MAX:
-            raise InvalidTweakError()
+            raise _ProtoInvalidTweakError()
         if tw_count > 0:
             tw_arr = (ffi.decaf448_tweak_t * tw_count)()
             for i, tw in enumerate(tweaks):
                 if not isinstance(tw, Tweak):
+                    zeroize(tw_arr)
                     raise TypeError(f"expected Tweak at index {i}, got {type(tw).__name__}")
-                tw_arr[i] = ffi.decaf448_tweak_t.from_buffer_copy(tw._raw)
+                tw_arr[i] = stage_tweak(tw)
 
     mv_digest = require_bytes_like(digest, DIGEST_LEN)
     raw_digest = ffi.schnorr448_digest_t.from_buffer_copy(mv_digest)
@@ -891,13 +900,14 @@ def deterministic_sign(
         mv_aux = require_bytes_like(aux_rand, AUX_RAND_LEN)
         raw_aux = ffi.schnorr448_aux_rand_t.from_buffer_copy(mv_aux)
 
+    raw_sk = stage_seckey(sk)
     out_pn = ffi.schnorr448_musig2_pubnonce_t()
     out_psig = ffi.schnorr448_musig2_psig_t()
     try:
         rc = ffi.schnorr448_musig2_deterministic_sign(
             ctypes.byref(out_pn),
             ctypes.byref(out_psig),
-            ctypes.byref(sk._raw),
+            ctypes.byref(raw_sk),
             ctypes.byref(agg_other_nonce._raw),
             pk_arr,
             pk_count,
@@ -907,6 +917,7 @@ def deterministic_sign(
             ctypes.byref(raw_aux) if raw_aux is not None else None,
         )
     finally:
+        zeroize(raw_sk)
         if tw_arr is not None:
             zeroize(tw_arr)
         if raw_aux is not None:

@@ -42,13 +42,13 @@ def _resolve_zig_sources() -> Tuple[Path, Path, Path]:
     raise FileNotFoundError(f"missing Zig sources under `{zig_dir}`")
 
 
-def _target_lib_filenames(zig_target: str | None) -> Tuple[str, str, bool]:
+def _target_lib_filename(zig_target: str | None) -> Tuple[str, bool]:
     target_lower = (zig_target or "").lower()
     if "windows" in target_lower or (not zig_target and sys.platform == "win32"):
-        return ("decaf448.dll", "schnorr448.dll", False)
+        return ("schnorr448.dll", False)
     if "macos" in target_lower or (not zig_target and sys.platform == "darwin"):
-        return ("libdecaf448.dylib", "libschnorr448.dylib", True)
-    return ("libdecaf448.so", "libschnorr448.so", True)
+        return ("libschnorr448.dylib", True)
+    return ("libschnorr448.so", True)
 
 
 def _default_host_zig_target() -> str | None:
@@ -93,7 +93,7 @@ def _copy_filtered_tree(src_dir: Path, dst_dir: Path) -> None:
 
 
 class BuildPyWithZig(_build_py):
-    """Compile freestanding ``libdecaf448`` and ``libschnorr448`` into ``schnorr448/_lib/``."""
+    """Compile freestanding ``libschnorr448`` into ``schnorr448/_lib/``."""
 
     def run(self) -> None:
         super().run()
@@ -101,18 +101,15 @@ class BuildPyWithZig(_build_py):
         out_lib_dir.mkdir(parents=True, exist_ok=True)
 
         zig_target = _default_host_zig_target()
-        decaf_name, proto_name, needs_pic = _target_lib_filenames(zig_target)
+        proto_name, needs_pic = _target_lib_filename(zig_target)
 
         prebuilt_dir = os.environ.get("SCHNORR448_LIB_DIR")
         if prebuilt_dir:
             pdir = Path(prebuilt_dir)
-            ddir = Path(os.environ.get("DECAF448_LIB_DIR") or prebuilt_dir)
-            shutil.copy2(ddir / decaf_name, out_lib_dir / decaf_name)
             shutil.copy2(pdir / proto_name, out_lib_dir / proto_name)
             return
 
         proto_src, _, decaf_root = _resolve_zig_sources()
-        decaf_c_api = decaf_root / "src" / "c_api.zig"
         decaf_mod_root = decaf_root / "src" / "root.zig"
         proto_c_api = proto_src / "c_api.zig"
 
@@ -131,33 +128,28 @@ class BuildPyWithZig(_build_py):
             if needs_pic:
                 dep_mod_flags.append("-fPIC")
 
-            for out_path, mod_args in (
-                (out_lib_dir / decaf_name, [f"-Mroot={decaf_c_api}"]),
-                (
-                    out_lib_dir / proto_name,
-                    [
-                        "--dep",
-                        "decaf448",
-                        f"-Mroot={proto_c_api}",
-                        *dep_mod_flags,
-                        f"-Mdecaf448={decaf_mod_root}",
-                    ],
-                ),
-            ):
-                cmd = [
-                    zig_bin,
-                    "build-lib",
-                    "-dynamic",
-                    f"-O{zig_optimize}",
-                    "-fstrip",
-                    f"-femit-bin={out_path}",
+            cmd = [
+                zig_bin,
+                "build-lib",
+                "-dynamic",
+                f"-O{zig_optimize}",
+                "-fstrip",
+                f"-femit-bin={out_lib_dir / proto_name}",
+            ]
+            if zig_target:
+                cmd.extend(["-target", zig_target])
+            if needs_pic:
+                cmd.append("-fPIC")
+            cmd.extend(
+                [
+                    "--dep",
+                    "decaf448",
+                    f"-Mroot={proto_c_api}",
+                    *dep_mod_flags,
+                    f"-Mdecaf448={decaf_mod_root}",
                 ]
-                if zig_target:
-                    cmd.extend(["-target", zig_target])
-                if needs_pic:
-                    cmd.append("-fPIC")
-                cmd.extend(mod_args)
-                subprocess.check_call(cmd, env=env)
+            )
+            subprocess.check_call(cmd, env=env)
 
 
 class BdistWheelPlatform(_bdist_wheel):

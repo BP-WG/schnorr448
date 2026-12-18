@@ -1,8 +1,88 @@
+import * as decaf448 from 'decaf448';
+import {
+  Decaf448Error,
+  ELEMENT_LEN,
+  Element,
+  KeyPair,
+  Keypair,
+  PUBLIC_KEY_LEN,
+  PublicKey,
+  SCALAR_LEN,
+  SECRET_KEY_LEN,
+  Scalar,
+  SecretKey,
+  TWEAK_LEN,
+  Tweak,
+  WIDE_SCALAR_LEN,
+  ctEq,
+  ctIsZero,
+  orderPublicKeys,
+  sortPublicKeys,
+  zeroize,
+} from 'decaf448';
+
+export {
+  Decaf448Error,
+  ELEMENT_LEN,
+  Element,
+  KeyPair,
+  Keypair,
+  PUBLIC_KEY_LEN,
+  PublicKey,
+  SCALAR_LEN,
+  SECRET_KEY_LEN,
+  Scalar,
+  SecretKey,
+  TWEAK_LEN,
+  Tweak,
+  WIDE_SCALAR_LEN,
+  ctEq,
+  ctIsZero,
+  decaf448,
+  orderPublicKeys,
+  sortPublicKeys,
+  zeroize,
+};
+
+export declare namespace keys {
+  export {
+    KeyPair,
+    Keypair,
+    PUBLIC_KEY_LEN,
+    PublicKey,
+    SECRET_KEY_LEN,
+    SecretKey,
+    TWEAK_LEN,
+    Tweak,
+    orderPublicKeys,
+    sortPublicKeys,
+  };
+}
+
+declare module 'decaf448' {
+  interface SecretKey {
+    sign(digest: Uint8Array, auxRand?: Uint8Array | null): Signature;
+    signDeterministic(digest: Uint8Array): Signature;
+    signHedged(digest: Uint8Array, auxRand: Uint8Array): Signature;
+  }
+
+  interface PublicKey {
+    verify(digest: Uint8Array, signature: Signature): void;
+  }
+
+  interface KeyPair {
+    sign(digest: Uint8Array, auxRand?: Uint8Array | null): Signature;
+    signDeterministic(digest: Uint8Array): Signature;
+    signHedged(digest: Uint8Array, auxRand: Uint8Array): Signature;
+    verify(digest: Uint8Array, signature: Signature): void;
+  }
+}
+
 export function initSync(wasmSource: BufferSource | WebAssembly.Module): void;
 export function isInitialized(): boolean;
 
 // ============================================================================
-// Errors & Utilities
+// Errors
 // ============================================================================
 
 export const ErrorCode: {
@@ -28,166 +108,17 @@ export const ErrorCode: {
 
 export type ErrorCodeValue = (typeof ErrorCode)[keyof typeof ErrorCode];
 
-export class Schnorr448Error extends Error {
+export class Schnorr448Error extends Decaf448Error {
   readonly code: ErrorCodeValue;
   readonly expected?: number;
   readonly actual?: number;
   constructor(
     code: ErrorCodeValue,
-    details?: { message?: string; expected?: number; actual?: number },
+    messageOrDetails?: string | { message?: string; expected?: number; actual?: number },
+    extraDetails?: { expected?: number; actual?: number },
   );
   static invalidLength(expected: number, actual: number): Schnorr448Error;
   static fromProtoStatus(rc: number, keyIsPublic?: boolean): Schnorr448Error;
-}
-
-export function zeroize(buf: Uint8Array): void;
-export function ctEq(a: Uint8Array, b: Uint8Array): boolean;
-
-// ============================================================================
-// Decaf448 Primitives (`decaf448.js`)
-// ============================================================================
-
-export const SCALAR_LEN = 56;
-export const WIDE_SCALAR_LEN = 112;
-export const ELEMENT_LEN = 56;
-
-export class Scalar implements Disposable {
-  private constructor();
-  static zero(): Scalar;
-  static one(): Scalar;
-  static fromBytes(bytes: Uint8Array): Scalar;
-  static fromSlice(bytes: Uint8Array): Scalar;
-  static fromWideBytes(wide: Uint8Array): Scalar;
-  static fromHex(hex: string): Scalar;
-  isZero(): boolean;
-  toBytes(): Uint8Array;
-  clone(): Scalar;
-  add(rhs: Scalar): Scalar;
-  addMod(rhs: Scalar): Scalar;
-  sub(rhs: Scalar): Scalar;
-  subMod(rhs: Scalar): Scalar;
-  mul(rhs: Scalar): Scalar;
-  mulMod(rhs: Scalar): Scalar;
-  neg(): Scalar;
-  negMod(): Scalar;
-  equals(other: unknown): boolean;
-  zeroize(): void;
-  [Symbol.dispose](): void;
-  toString(): 'Scalar([REDACTED])';
-}
-
-export class Element {
-  private constructor();
-  static identity(): Element;
-  static generator(): Element;
-  static fromBytes(bytes: Uint8Array): Element;
-  static fromSlice(bytes: Uint8Array): Element;
-  static fromHex(hex: string): Element;
-  static scalarMulBase(scalar: Scalar): Element;
-  isIdentity(): boolean;
-  toBytes(): Uint8Array;
-  toHex(): string;
-  toUpperHex(): string;
-  scalarMul(scalar: Scalar): Element;
-  add(rhs: Element): Element;
-  sub(rhs: Element): Element;
-  neg(): Element;
-  equals(other: unknown): boolean;
-  compare(other: Element): -1 | 0 | 1;
-  toString(): string;
-}
-
-export declare namespace decaf448 {
-  export { ELEMENT_LEN, Element, SCALAR_LEN, Scalar, WIDE_SCALAR_LEN };
-}
-
-// ============================================================================
-// Keys & Tweaks (`keys.js`)
-// ============================================================================
-
-export const SECRET_KEY_LEN = 56;
-export const PUBLIC_KEY_LEN = 56;
-export const TWEAK_LEN = 56;
-
-export class Tweak implements Disposable {
-  private constructor();
-  static zero(): Tweak;
-  static fromBytes(bytes: Uint8Array): Tweak;
-  static fromSlice(bytes: Uint8Array): Tweak;
-  static fromWideBytes(wide: Uint8Array): Tweak;
-  static fromScalar(scalar: Scalar): Tweak;
-  static fromHex(hex: string): Tweak;
-  toScalar(): Scalar;
-  toBytes(): Uint8Array;
-  clone(): Tweak;
-  equals(other: unknown): boolean;
-  zeroize(): void;
-  [Symbol.dispose](): void;
-  toString(): 'Tweak([REDACTED])';
-}
-
-export class SecretKey implements Disposable {
-  private constructor();
-  static fromBytes(bytes: Uint8Array): SecretKey;
-  static fromSlice(bytes: Uint8Array): SecretKey;
-  static fromScalar(scalar: Scalar): SecretKey;
-  static fromHex(hex: string): SecretKey;
-  toScalar(): Scalar;
-  toBytes(): Uint8Array;
-  clone(): SecretKey;
-  publicKey(): PublicKey;
-  keypair(): Keypair;
-  tweakAdd(tweak: Tweak): SecretKey;
-  sign(digest: Uint8Array, auxRand?: Uint8Array | null): Signature;
-  signDeterministic(digest: Uint8Array): Signature;
-  signHedged(digest: Uint8Array, auxRand: Uint8Array): Signature;
-  equals(other: unknown): boolean;
-  zeroize(): void;
-  [Symbol.dispose](): void;
-  toString(): 'SecretKey([REDACTED])';
-}
-
-export class PublicKey {
-  private constructor();
-  static fromSecretKey(sk: SecretKey): PublicKey;
-  static fromBytes(bytes: Uint8Array): PublicKey;
-  static fromSlice(bytes: Uint8Array): PublicKey;
-  static fromHex(hex: string): PublicKey;
-  static fromElement(elem: Element): PublicKey;
-  static tryFromElement(elem: Element): PublicKey;
-  toElement(): Element;
-  toBytes(): Uint8Array;
-  toHex(): string;
-  toUpperHex(): string;
-  tweakAdd(tweak: Tweak): PublicKey;
-  verify(digest: Uint8Array, signature: Signature): void;
-  equals(other: unknown): boolean;
-  compare(other: PublicKey): -1 | 0 | 1;
-  toString(): string;
-}
-
-export class Keypair implements Disposable {
-  private constructor();
-  static fromSecretKey(secret: SecretKey): Keypair;
-  static fromBytes(bytes: Uint8Array): Keypair;
-  static fromSlice(bytes: Uint8Array): Keypair;
-  static fromHex(hex: string): Keypair;
-  secretKey(): SecretKey;
-  publicKey(): PublicKey;
-  tweakAdd(tweak: Tweak): Keypair;
-  sign(digest: Uint8Array, auxRand?: Uint8Array | null): Signature;
-  signDeterministic(digest: Uint8Array): Signature;
-  signHedged(digest: Uint8Array, auxRand: Uint8Array): Signature;
-  verify(digest: Uint8Array, signature: Signature): void;
-  clone(): Keypair;
-  equals(other: unknown): boolean;
-  zeroize(): void;
-  [Symbol.dispose](): void;
-  toString(): string;
-}
-
-export declare namespace keys {
-  export { Keypair, PUBLIC_KEY_LEN, PublicKey, SECRET_KEY_LEN, SecretKey, TWEAK_LEN, Tweak };
 }
 
 // ============================================================================
@@ -329,11 +260,26 @@ export const Xpub: typeof ExtendedPublicKey;
 
 export function masterFromSeed(seed: Uint8Array): ExtendedSecretKey;
 export function toExtendedPublic(xprv: ExtendedSecretKey): ExtendedPublicKey;
-export function deriveChildSecret(parent: ExtendedSecretKey, index: ChildIndexLike): ExtendedSecretKey;
-export function deriveChildPublic(parent: ExtendedPublicKey, index: ChildIndexLike): ExtendedPublicKey;
-export function deriveChildPublicWithTweak(parent: ExtendedPublicKey, index: ChildIndexLike): DerivedXpubWithTweak;
-export function derivePath(key: ExtendedSecretKey, path: Iterable<ChildIndexLike>): ExtendedSecretKey;
-export function derivePath(key: ExtendedPublicKey, path: Iterable<ChildIndexLike>): ExtendedPublicKey;
+export function deriveChildSecret(
+  parent: ExtendedSecretKey,
+  index: ChildIndexLike,
+): ExtendedSecretKey;
+export function deriveChildPublic(
+  parent: ExtendedPublicKey,
+  index: ChildIndexLike,
+): ExtendedPublicKey;
+export function deriveChildPublicWithTweak(
+  parent: ExtendedPublicKey,
+  index: ChildIndexLike,
+): DerivedXpubWithTweak;
+export function derivePath(
+  key: ExtendedSecretKey,
+  path: Iterable<ChildIndexLike>,
+): ExtendedSecretKey;
+export function derivePath(
+  key: ExtendedPublicKey,
+  path: Iterable<ChildIndexLike>,
+): ExtendedPublicKey;
 export function derivePathStr(key: ExtendedSecretKey, path: string): ExtendedSecretKey;
 export function derivePathStr(key: ExtendedPublicKey, path: string): ExtendedPublicKey;
 
@@ -360,7 +306,7 @@ export declare namespace bip32 {
 }
 
 // ============================================================================
-// MuSig2* (BIP-0327) Multi-Signatures (`musig2.js`)
+// MuSig2* (BIP-0327) Two-Round Multi-Signatures (`musig2.js`)
 // ============================================================================
 
 export const SESSION_RAND_LEN = 32;
@@ -370,8 +316,6 @@ export const AGGNONCE_LEN = 112;
 export const PARTIAL_SIG_LEN = 56;
 export const KEYAGG_CTX_LEN = 200;
 export const SESSION_LEN = 368;
-
-export type SessionRand = Uint8Array;
 
 export class SecNonce implements Disposable {
   private constructor();
@@ -488,7 +432,7 @@ export function counterNonceGen(
   counter: bigint | number,
   sk: SecretKey,
   pk: PublicKey,
-  aggPubkey?: PublicKey | null,
+  aggPubkey?: PublicKey | NonceGenOptions | null,
   digest?: Uint8Array | null,
   extraIn?: Uint8Array | null,
 ): NoncePair;
@@ -508,7 +452,6 @@ export declare namespace musig2 {
     AggNonce,
     KEYAGG_CTX_LEN,
     KeyAggContext,
-    NonceGenOptions,
     PARTIAL_SIG_LEN,
     PUBNONCE_LEN,
     PartialSignature,

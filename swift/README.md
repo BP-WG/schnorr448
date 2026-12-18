@@ -1,6 +1,6 @@
 # `schnorr448` Swift Package
 
-Zero-dependency Swift 6 package (`schnorr448`, module `Schnorr448`) for `libschnorr448` and `libdecaf448`, delegating 100% of field, scalar, group, encoding, BIP-32, Schnorr, MuSig2*, and `decaf448_zeroize` operations to the compiled Zig C ABI:
+Swift 6 package (`schnorr448`, module `Schnorr448`) built on top of `Decaf448` (`@_exported import Decaf448`) and `libschnorr448`, delegating 100% of field, scalar, group, encoding, BIP-32, Schnorr, MuSig2*, and `decaf448_zeroize` operations to the compiled Zig C ABI:
 
 - Uses a precompiled multi-platform Swift 6 `staticLibrary` `.artifactbundle` (`Artifacts/_CSchnorr448.artifactbundle`) in published releases (zero `zig` requirement for consumers, zero `.unsafeFlags`), or automatically compiles `libschnorr448.a` and `libdecaf448.a` via `ZigBuildPlugin` (`zig build-lib`) during in-repo development.
 - Exposes `Scalar`, `Element`, `SecretKey`, `PublicKey`, `Keypair`, `Tweak`, `Signature`, `ChainCode`, `ChildIndex`, `ExtendedSecretKey` / `Xprv`, `ExtendedPublicKey` / `Xpub`, and MuSig2* (`SecNonce`, `NoncePair`, `PubNonce`, `AggNonce`, `PartialSignature`, `KeyAggContext`, `Session`, `NonceGenOptions`).
@@ -30,7 +30,7 @@ import Schnorr448
 ## Building, Testing & Publishing
 
 ```sh
-# Run all 24 tests in-repo
+# Run all 25 tests in-repo
 swift test --package-path swift
 
 # Stage a self-contained multi-platform release at swift/dist/schnorr448

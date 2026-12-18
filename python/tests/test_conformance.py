@@ -97,7 +97,7 @@ class TestConformance(unittest.TestCase):
             expected = _le((1 << i) % ORDER)
             wide = bytearray(112)
             wide[i // 8] = 1 << (i % 8)
-            with Scalar.from_wide_bytes(wide) as x:
+            with Scalar.from_wide_bytes(bytes(wide)) as x:
                 raw = x.to_bytes()
                 self.assertEqual(raw, expected)
                 with Scalar.from_bytes(expected) as canon:
@@ -131,11 +131,11 @@ class TestConformance(unittest.TestCase):
             b_int = ORDER - 1 - (1 << ((37 * i + 17) % 446))
             a = Scalar.from_bytes(_le(a_int))
             b = Scalar.from_bytes(_le(b_int))
-            self.assertEqual(a.add_mod(b).to_bytes(), _le((a_int + b_int) % ORDER))
+            self.assertEqual((a + b).to_bytes(), _le((a_int + b_int) % ORDER))
             self.assertEqual(
-                a.sub_mod(b).to_bytes(), _le((a_int + ORDER - b_int) % ORDER)
+                (a - b).to_bytes(), _le((a_int + ORDER - b_int) % ORDER)
             )
-            self.assertEqual(a.mul_mod(b).to_bytes(), _le((a_int * b_int) % ORDER))
+            self.assertEqual((a * b).to_bytes(), _le((a_int * b_int) % ORDER))
             a.zeroize()
             b.zeroize()
             self.assertEqual(a.to_bytes(), bytes(56))
@@ -156,6 +156,13 @@ class TestConformance(unittest.TestCase):
         pk_g = PublicKey.from_bytes(Element.generator().to_bytes())
         self.assertEqual(sk1.tweak_add(Tweak.from_bytes(_le(0))).to_bytes(), _le(1))
 
+        c_pk_g = ffi.decaf448_pubkey_t.from_buffer_copy(bytes(pk_g))
+        c_ctx = ffi.schnorr448_musig2_keyagg_ctx_t()
+        self.assertEqual(
+            ffi.schnorr448_musig2_key_agg(ctypes.byref(c_ctx), ctypes.byref(c_pk_g), 1),
+            ffi.SCHNORR448_OK,
+        )
+
         for bad in (_le(ORDER), _le(ORDER + 1), _le(1 << 446), bytes([0xFF]) * 56):
             with self.assertRaises(InvalidScalarError):
                 Scalar.from_bytes(bad)
@@ -163,21 +170,14 @@ class TestConformance(unittest.TestCase):
                 SecretKey.from_bytes(bad)
             with self.assertRaises(InvalidTweakError):
                 Tweak.from_bytes(bad)
-            # Also verify C ABI directly rejects non-canonical tweaks.
-            c_out_sk = ffi.decaf448_seckey_t()
-            c_out_pk = ffi.decaf448_pubkey_t()
+            # Also verify libschnorr448 C ABI directly rejects non-canonical tweaks.
+            c_out_ctx = ffi.schnorr448_musig2_keyagg_ctx_t()
             c_tw = ffi.decaf448_tweak_t.from_buffer_copy(bad)
             self.assertEqual(
-                ffi.decaf448_seckey_tweak_add(
-                    ctypes.byref(c_out_sk), ctypes.byref(sk1._raw), ctypes.byref(c_tw)
+                ffi.schnorr448_musig2_apply_tweak(
+                    ctypes.byref(c_out_ctx), ctypes.byref(c_ctx), ctypes.byref(c_tw)
                 ),
-                ffi.DECAF448_ERR_INVALID_TWEAK,
-            )
-            self.assertEqual(
-                ffi.decaf448_pubkey_tweak_add(
-                    ctypes.byref(c_out_pk), ctypes.byref(pk_g._raw), ctypes.byref(c_tw)
-                ),
-                ffi.DECAF448_ERR_INVALID_TWEAK,
+                ffi.SCHNORR448_ERR_INVALID_TWEAK,
             )
 
     def test_04_rfc9496_group_equality_across_full_scalar_width(self) -> None:
@@ -194,7 +194,7 @@ class TestConformance(unittest.TestCase):
                 self.assertEqual(p, Element.from_bytes(enc))
                 bit = bytearray(56)
                 bit[i // 8] = 1 << (i % 8)
-                self.assertEqual(SecretKey.from_bytes(bit).public_key().to_bytes(), enc)
+                self.assertEqual(SecretKey.from_bytes(bytes(bit)).public_key().to_bytes(), enc)
             p = p + p
 
     def test_05_profile_master_and_both_endpoints_of_each_child_index_range(self) -> None:
@@ -399,13 +399,8 @@ class TestConformance(unittest.TestCase):
         c_parts = (ffi.schnorr448_musig2_psig_t * 4)()
 
         for i, sk_bytes in enumerate(_SIGNER_SK_BYTES):
-            c_sk = ffi.decaf448_seckey_t.from_buffer_copy(sk_bytes)
-            self.assertEqual(
-                ffi.decaf448_pubkey_from_seckey(
-                    ctypes.byref(c_keys[i]), ctypes.byref(c_sk)
-                ),
-                ffi.DECAF448_OK,
-            )
+            pk_obj = SecretKey.from_bytes(sk_bytes).public_key()
+            c_keys[i] = ffi.decaf448_pubkey_t.from_buffer_copy(bytes(pk_obj))
             c_nonces[i] = ffi.schnorr448_musig2_pubnonce_t.from_buffer_copy(
                 _fixture(112, f"pubnonce{i}")
             )

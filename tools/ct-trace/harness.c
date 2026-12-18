@@ -17,6 +17,10 @@
 void plat_puts(const char *s);
 void plat_exit(void);
 
+int ct_zig_keypair_tweak(uint8_t *out_sk, uint8_t *out_pk, const uint8_t *sk, const uint8_t *tweak);
+int ct_zig_bip32_zeroize(uint8_t *out_pk, uint8_t *out_tweak, const uint8_t *seed_ptr, size_t seed_len, uint32_t normal_idx);
+int ct_zig_order_and_sort_pubkeys(uint8_t *out_lo, uint8_t *out_hi, uint8_t (*pubkeys_ptr)[56], size_t count);
+
 #if defined(CT_HOST)
 #define ct_trace_begin() ((void)0)
 #define ct_trace_end() ((void)0)
@@ -523,7 +527,36 @@ int main(void)
         emit("musig2_deterministic_sign", i, rc, out_combined, sizeof(out_combined));
     }
 
-    /* 21. Deliberately leaky controls that MUST diverge */
+    /* 21. Pure-Zig entry points (`tools/ct-trace/zig_shim.zig`) */
+    for (int i = 0; i < N_SECRETS; i++) {
+        uint8_t out_combined[112];
+        copy(&g_sk, &secrets[i], sizeof(g_sk));
+        copy(&g_tw, &tweaks[i], sizeof(g_tw));
+        ct_trace_begin();
+        rc = ct_zig_keypair_tweak(out_combined, out_combined + 56, g_sk.bytes, g_tw.bytes);
+        ct_trace_end();
+        emit("zig_keypair_tweak", i, rc, out_combined, sizeof(out_combined));
+    }
+    for (int i = 0; i < N_SECRETS; i++) {
+        uint8_t out_combined[112];
+        uint32_t n_idx = indices[i] & 0x7FFFFFFFu;
+        copy(g_seed, seeds[i], sizeof(g_seed));
+        ct_trace_begin();
+        rc = ct_zig_bip32_zeroize(out_combined, out_combined + 56, g_seed, sizeof(g_seed), n_idx);
+        ct_trace_end();
+        emit("zig_bip32_zeroize", i, rc, out_combined, sizeof(out_combined));
+    }
+    for (int i = 0; i < N_SECRETS; i++) {
+        uint8_t out_combined[112 + sizeof(g_pks)];
+        copy(g_pks, sort_cases[i], sizeof(g_pks));
+        ct_trace_begin();
+        rc = ct_zig_order_and_sort_pubkeys(out_combined, out_combined + 56, (uint8_t (*)[56])g_pks, SORT_LEN);
+        ct_trace_end();
+        copy(out_combined + 112, g_pks, sizeof(g_pks));
+        emit("zig_order_and_sort_pubkeys", i, rc, out_combined, sizeof(out_combined));
+    }
+
+    /* 22. Deliberately leaky controls that MUST diverge */
     for (int i = 0; i < N_SECRETS; i++) {
         uint8_t r;
         copy(g_sk.bytes, secrets[i].bytes, 56);

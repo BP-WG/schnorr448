@@ -116,7 +116,7 @@ def _compile_zig_shared_lib(
     except OSError as err:
         raise RuntimeError(
             f"failed to invoke Zig compiler `{zig_bin}` ({err}); install Zig 0.17.1+ "
-            "(or set `ZIG=/path/to/zig`), or set `SCHNORR448_LIB_DIR` to prebuilt shared libraries"
+            "(or set `ZIG=/path/to/zig`), or set `SCHNORR448_LIB_DIR` to a prebuilt shared library"
         ) from err
 
     if proc.returncode != 0:
@@ -127,19 +127,11 @@ def _compile_zig_shared_lib(
         )
 
 
-def _try_bundled_lib_dir() -> Tuple[Path, Path] | None:
+def _try_bundled_lib_path() -> Path | None:
     bundled_dir = Path(__file__).resolve().parent / "_lib"
     if not bundled_dir.is_dir():
         return None
-    decaf_path = next(
-        (
-            bundled_dir / cand
-            for cand in _shared_lib_candidates("decaf448")
-            if (bundled_dir / cand).is_file()
-        ),
-        None,
-    )
-    proto_path = next(
+    return next(
         (
             bundled_dir / cand
             for cand in _shared_lib_candidates("schnorr448")
@@ -147,25 +139,24 @@ def _try_bundled_lib_dir() -> Tuple[Path, Path] | None:
         ),
         None,
     )
-    if decaf_path is not None and proto_path is not None:
-        return decaf_path, proto_path
-    return None
 
 
-def resolve_shared_libraries() -> Tuple[Path, Path]:
-    """Resolve paths to ``(libdecaf448, libschnorr448)`` shared libraries."""
+def resolve_shared_library() -> Path:
+    """Resolve path to the ``libschnorr448`` shared library."""
+    explicit_path = os.environ.get("SCHNORR448_LIB_PATH")
+    if explicit_path:
+        path = Path(explicit_path)
+        if path.is_file():
+            return path
+        raise FileNotFoundError(
+            f"missing prebuilt shared library `{path}` in SCHNORR448_LIB_PATH"
+        )
+
     proto_dir_env = os.environ.get("SCHNORR448_LIB_DIR")
     if proto_dir_env:
-        proto_dir = Path(proto_dir_env)
-        decaf_dir_env = os.environ.get("DECAF448_LIB_DIR")
-        decaf_dir = Path(decaf_dir_env) if decaf_dir_env else proto_dir
-        proto_lib = _find_prebuilt_lib(proto_dir, "schnorr448", "SCHNORR448_LIB_DIR")
-        decaf_lib = _find_prebuilt_lib(
-            decaf_dir, "decaf448", "DECAF448_LIB_DIR / SCHNORR448_LIB_DIR"
-        )
-        return decaf_lib, proto_lib
+        return _find_prebuilt_lib(Path(proto_dir_env), "schnorr448", "SCHNORR448_LIB_DIR")
 
-    bundled = _try_bundled_lib_dir()
+    bundled = _try_bundled_lib_path()
     if bundled is not None:
         return bundled
 
@@ -176,9 +167,8 @@ def resolve_shared_libraries() -> Tuple[Path, Path]:
 
     decaf_src = decaf_root / "src"
     decaf_include = decaf_root / "include"
-    decaf_c_api = decaf_src / "c_api.zig"
     decaf_mod_root = decaf_src / "root.zig"
-    if not decaf_c_api.is_file() or not decaf_mod_root.is_file():
+    if not decaf_mod_root.is_file():
         raise FileNotFoundError(
             f"missing `decaf448.zig` sources under `{decaf_root}`; initialize the submodule "
             "with `git submodule update --init --recursive`"
@@ -190,7 +180,7 @@ def resolve_shared_libraries() -> Tuple[Path, Path]:
 
     hasher = hashlib.sha256()
     hasher.update(
-        f"v2|platform={sys.platform}|machine={platform.machine()}|zig={zig_bin}|"
+        f"v3|platform={sys.platform}|machine={platform.machine()}|zig={zig_bin}|"
         f"opt={zig_optimize}|target={zig_target or ''}\n".encode("utf-8")
     )
     _hash_tree(hasher, "proto_src", proto_src)
@@ -201,26 +191,15 @@ def resolve_shared_libraries() -> Tuple[Path, Path]:
 
     uid = getattr(os, "getuid", lambda: 0)()
     cache_dir = Path(tempfile.gettempdir()) / f"schnorr448_py_ffi_{uid}_{digest}"
-    decaf_out = cache_dir / _shared_lib_filename("decaf448")
     proto_out = cache_dir / _shared_lib_filename("schnorr448")
 
-    if decaf_out.is_file() and proto_out.is_file():
-        return decaf_out, proto_out
+    if proto_out.is_file():
+        return proto_out
 
     cache_dir.mkdir(parents=True, exist_ok=True)
     staging_dir = Path(tempfile.mkdtemp(prefix=".zig_build_", dir=str(cache_dir)))
     try:
-        tmp_decaf = staging_dir / decaf_out.name
         tmp_proto = staging_dir / proto_out.name
-
-        _compile_zig_shared_lib(
-            zig_bin=zig_bin,
-            staging_dir=staging_dir,
-            out_file=tmp_decaf,
-            zig_optimize=zig_optimize,
-            zig_target=zig_target,
-            module_args=[f"-Mroot={decaf_c_api}"],
-        )
         dep_mod_flags: list[str] = [f"-O{zig_optimize}"]
         if zig_target:
             dep_mod_flags.extend(["-target", zig_target])
@@ -242,19 +221,14 @@ def resolve_shared_libraries() -> Tuple[Path, Path]:
             ],
         )
 
-        if not decaf_out.is_file():
-            os.replace(tmp_decaf, decaf_out)
         if not proto_out.is_file():
             os.replace(tmp_proto, proto_out)
     finally:
         shutil.rmtree(staging_dir, ignore_errors=True)
 
-    return decaf_out, proto_out
+    return proto_out
 
 
-def load_shared_libraries() -> Tuple[ctypes.CDLL, ctypes.CDLL]:
-    """Load and return ``(libdecaf448, libschnorr448)`` ``ctypes.CDLL`` handles."""
-    decaf_path, proto_path = resolve_shared_libraries()
-    decaf_lib = ctypes.CDLL(str(decaf_path))
-    proto_lib = ctypes.CDLL(str(proto_path))
-    return decaf_lib, proto_lib
+def load_shared_library() -> ctypes.CDLL:
+    """Load and return the ``libschnorr448`` ``ctypes.CDLL`` handle."""
+    return ctypes.CDLL(str(resolve_shared_library()))

@@ -7,6 +7,7 @@ import {
   AggNonce,
   ChainCode,
   ChildIndex,
+  Decaf448Error,
   Element,
   ErrorCode,
   ExtendedPublicKey,
@@ -56,7 +57,7 @@ function fillPattern(len, mul, bias) {
 
 function expectErrCode(fn, expectedCode, expectedDetails = undefined) {
   assert.throws(fn, (err) => {
-    assert.ok(err instanceof Schnorr448Error, `expected Schnorr448Error, got ${err}`);
+    assert.ok(err instanceof Decaf448Error, `expected Decaf448Error, got ${err}`);
     assert.equal(err.code, expectedCode);
     if (expectedDetails?.expected !== undefined) {
       assert.equal(err.expected, expectedDetails.expected);

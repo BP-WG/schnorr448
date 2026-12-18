@@ -26,7 +26,7 @@ public struct ChainCode: Equatable, Hashable, Comparable, Sendable, CustomString
     }
 
     public init(hex: String) throws(Schnorr448Error) {
-        let decoded = try decodeHex(hex, expectedByteLength: chainCodeLength, wipeOnError: false)
+        let decoded = try decodeSchnorrHex(hex, expectedByteLength: chainCodeLength, wipeOnError: false)
         try self.init(bytes: decoded)
     }
 
@@ -166,27 +166,31 @@ public struct ExtendedSecretKey: Equatable, Sendable, CustomDebugStringConvertib
 
     /// Derives a master extended secret key from `seed` (`seed.count >= 16`).
     public static func masterFromSeed(_ seed: some ContiguousBytes) throws(Schnorr448Error) -> ExtendedSecretKey {
-        let box = try SecretBox<schnorr448_xprv_t> { (outPtr) throws(Schnorr448Error) in
-            let rc: Int32 = seed.withUnsafeBytes { buf in
-                var dummy: UInt8 = 0
-                return withUnsafePointer(to: &dummy) { nonNullDummy in
-                    let ptr = buf.baseAddress?.assumingMemoryBound(to: UInt8.self) ?? nonNullDummy
-                    return schnorr448_bip32_master_from_seed(outPtr, ptr, buf.count)
-                }
+        let box = SecretBox(zeroed: schnorr448_xprv_t.self)
+        let rc: Int32 = seed.withUnsafeBytes { buf in
+            var dummy: UInt8 = 0
+            return withUnsafePointer(to: &dummy) { nonNullDummy in
+                let ptr = buf.baseAddress?.assumingMemoryBound(to: UInt8.self) ?? nonNullDummy
+                return schnorr448_bip32_master_from_seed(box.pointer, ptr, buf.count)
             }
-            if rc != SCHNORR448_OK.rawValue {
-                throw Schnorr448Error.fromProtoStatus(rc, keyIsPublic: false)
-            }
+        }
+        if rc != SCHNORR448_OK.rawValue {
+            throw Schnorr448Error.fromProtoStatus(rc, keyIsPublic: false)
         }
         return ExtendedSecretKey(box: box)
     }
 
     /// Combines a validated `SecretKey` and `ChainCode` into an `ExtendedSecretKey`.
     public init(secretKey: SecretKey, chainCode: ChainCode) {
-        let box = SecretBox<schnorr448_xprv_t> { dst in
-            dst.pointee.seckey = secretKey.box.pointer.pointee
-            dst.pointee.chain_code = chainCode.raw
+        let box = SecretBox(zeroed: schnorr448_xprv_t.self)
+        secretKey.withUnsafeBytes { src in
+            withUnsafeMutableBytes(of: &box.pointer.pointee.seckey) { dst in
+                if let s = src.baseAddress, let d = dst.baseAddress {
+                    d.copyMemory(from: s, byteCount: secretKeyLength)
+                }
+            }
         }
+        box.pointer.pointee.chain_code = chainCode.raw
         self.box = box
     }
 
@@ -194,34 +198,30 @@ public struct ExtendedSecretKey: Equatable, Sendable, CustomDebugStringConvertib
     public init(bytes: some ContiguousBytes) throws(Schnorr448Error) {
         var actualCount = 0
         var lengthOk = false
-        let box = try SecretBox<schnorr448_xprv_t> { (dst) throws(Schnorr448Error) in
-            bytes.withUnsafeBytes { raw in
-                actualCount = raw.count
-                guard raw.count == extendedKeyLength else { return }
-                lengthOk = true
-                if let base = raw.baseAddress {
-                    memcpy(UnsafeMutableRawPointer(dst), base, extendedKeyLength)
-                }
+        let box = SecretBox(zeroed: schnorr448_xprv_t.self)
+        bytes.withUnsafeBytes { raw in
+            actualCount = raw.count
+            guard raw.count == extendedKeyLength else { return }
+            lengthOk = true
+            if let base = raw.baseAddress {
+                UnsafeMutableRawPointer(box.pointer).copyMemory(from: base, byteCount: extendedKeyLength)
             }
-            guard lengthOk else {
-                throw .invalidLength(expected: extendedKeyLength, actual: actualCount)
-            }
-            var skCopy = dst.pointee.seckey
-            defer {
-                withUnsafeMutableBytes(of: &skCopy) { buf in
-                    decaf448_zeroize(buf.baseAddress, buf.count)
-                }
-            }
-            if decaf448_seckey_validate(&skCopy) != DECAF448_OK.rawValue {
-                throw .invalidSecretKey
-            }
+        }
+        guard lengthOk else {
+            throw .invalidLength(expected: extendedKeyLength, actual: actualCount)
+        }
+        let skValid = Swift.withUnsafeBytes(of: &box.pointer.pointee.seckey) { skBuf in
+            isValidDecaf { try SecretKey.validate(skBuf) }
+        }
+        guard skValid else {
+            throw .invalidSecretKey
         }
         self.box = box
     }
 
     /// Parses an extended secret key from a 176-character hex string.
     public init(hex: String) throws(Schnorr448Error) {
-        var decoded = try decodeHex(hex, expectedByteLength: extendedKeyLength, wipeOnError: true)
+        var decoded = try decodeSchnorrHex(hex, expectedByteLength: extendedKeyLength, wipeOnError: true)
         defer { zeroize(&decoded) }
         try self.init(bytes: decoded)
     }
@@ -233,10 +233,7 @@ public struct ExtendedSecretKey: Equatable, Sendable, CustomDebugStringConvertib
 
     /// Returns a copy of the 56-byte `SecretKey`.
     public var secretKey: SecretKey {
-        let skBox = SecretBox<decaf448_seckey_t> { dst in
-            dst.pointee = self.box.pointer.pointee.seckey
-        }
-        return SecretKey(box: skBox)
+        secretKeyFromCStruct(box.pointer.pointee.seckey)
     }
 
     /// Returns a copy of the raw 56-byte secret key bytes.
@@ -261,11 +258,10 @@ public struct ExtendedSecretKey: Equatable, Sendable, CustomDebugStringConvertib
 
     /// Derives a hardened or non-hardened child `ExtendedSecretKey` at `index`.
     public func deriveChild(_ index: ChildIndex) throws(Schnorr448Error) -> ExtendedSecretKey {
-        let out = try SecretBox<schnorr448_xprv_t> { (dst) throws(Schnorr448Error) in
-            let rc = schnorr448_bip32_derive_xprv(dst, self.box.pointer, index.rawValue)
-            if rc != SCHNORR448_OK.rawValue {
-                throw Schnorr448Error.fromProtoStatus(rc, keyIsPublic: false)
-            }
+        let out = SecretBox(zeroed: schnorr448_xprv_t.self)
+        let rc = schnorr448_bip32_derive_xprv(out.pointer, self.box.pointer, index.rawValue)
+        if rc != SCHNORR448_OK.rawValue {
+            throw Schnorr448Error.fromProtoStatus(rc, keyIsPublic: false)
         }
         return ExtendedSecretKey(box: out)
     }
@@ -309,11 +305,7 @@ public struct ExtendedSecretKey: Equatable, Sendable, CustomDebugStringConvertib
     /// Signs a 32-byte `digest` with this extended key's secret key and optional `auxRand`.
     public func sign(digest: some ContiguousBytes, auxRand: (some ContiguousBytes)?) throws(Schnorr448Error) -> Signature {
         var skCopy = box.pointer.pointee.seckey
-        defer {
-            withUnsafeMutableBytes(of: &skCopy) { buf in
-                decaf448_zeroize(buf.baseAddress, buf.count)
-            }
-        }
+        defer { zeroizeCStruct(&skCopy) }
         return try withUnsafePointer(to: &skCopy) { ptr throws(Schnorr448Error) in
             try signSecretKeyPointer(ptr, digest: digest, auxRand: auxRand)
         }
@@ -330,7 +322,11 @@ public struct ExtendedSecretKey: Equatable, Sendable, CustomDebugStringConvertib
     }
 
     public static func == (lhs: ExtendedSecretKey, rhs: ExtendedSecretKey) -> Bool {
-        constantTimeEqualBytes(lhs.box, rhs.box)
+        lhs.box.withUnsafeBytes { a in
+            rhs.box.withUnsafeBytes { b in
+                constantTimeEqual(a, b)
+            }
+        }
     }
 
     public var debugDescription: String {
@@ -356,21 +352,26 @@ public struct ExtendedPublicKey: Equatable, Hashable, Comparable, Sendable, Cust
 
     /// Combines a validated `PublicKey` and `ChainCode` into an `ExtendedPublicKey`.
     public init(publicKey: PublicKey, chainCode: ChainCode) {
-        self.raw = schnorr448_xpub_t(pubkey: publicKey.raw, chain_code: chainCode.raw)
+        self.raw = schnorr448_xpub_t(pubkey: publicKeyToCStruct(publicKey), chain_code: chainCode.raw)
     }
 
     /// Parses an 88-byte serialized extended public key (`pubkey[56] || chain_code[32]`).
     public init(bytes: some ContiguousBytes) throws(Schnorr448Error) {
         let candidate = try bytesToCStruct(bytes, expectedLength: extendedKeyLength, into: schnorr448_xpub_t.self)
         let rawBytes = cStructToBytes(candidate)
-        let pk = try PublicKey(bytes: Array(rawBytes[0..<publicKeyLength]))
+        let pk: PublicKey
+        do {
+            pk = try PublicKey(bytes: Array(rawBytes[0..<publicKeyLength]))
+        } catch {
+            throw .invalidPublicKey
+        }
         let cc = try ChainCode(bytes: Array(rawBytes[publicKeyLength..<extendedKeyLength]))
         self.init(publicKey: pk, chainCode: cc)
     }
 
     /// Parses an extended public key from a 176-character hex string.
     public init(hex: String) throws(Schnorr448Error) {
-        let decoded = try decodeHex(hex, expectedByteLength: extendedKeyLength, wipeOnError: false)
+        let decoded = try decodeSchnorrHex(hex, expectedByteLength: extendedKeyLength, wipeOnError: false)
         try self.init(bytes: decoded)
     }
 
@@ -380,7 +381,7 @@ public struct ExtendedPublicKey: Equatable, Hashable, Comparable, Sendable, Cust
     }
 
     public var publicKey: PublicKey {
-        PublicKey(raw: raw.pubkey)
+        publicKeyFromCStruct(raw.pubkey)
     }
 
     public var publicKeyBytes: [UInt8] {
@@ -415,13 +416,13 @@ public struct ExtendedPublicKey: Equatable, Hashable, Comparable, Sendable, Cust
     public func deriveChildWithTweak(_ index: ChildIndex) throws(Schnorr448Error) -> (ExtendedPublicKey, Tweak) {
         var parent = raw
         var outXpub = schnorr448_xpub_t()
-        let tweakBox = try SecretBox<decaf448_tweak_t> { (outTweakPtr) throws(Schnorr448Error) in
-            let rc = schnorr448_bip32_derive_xpub_tweak(&outXpub, outTweakPtr, &parent, index.rawValue)
-            if rc != SCHNORR448_OK.rawValue {
-                throw Schnorr448Error.fromProtoStatus(rc, keyIsPublic: true)
-            }
+        var outTweak = decaf448_tweak_t()
+        defer { zeroizeCStruct(&outTweak) }
+        let rc = schnorr448_bip32_derive_xpub_tweak(&outXpub, &outTweak, &parent, index.rawValue)
+        if rc != SCHNORR448_OK.rawValue {
+            throw Schnorr448Error.fromProtoStatus(rc, keyIsPublic: true)
         }
-        return (ExtendedPublicKey(raw: outXpub), Tweak(box: tweakBox))
+        return (ExtendedPublicKey(raw: outXpub), tweakFromCStruct(outTweak))
     }
 
     public func deriveChildWithTweak(_ rawIndex: UInt32) throws(Schnorr448Error) -> (ExtendedPublicKey, Tweak) {

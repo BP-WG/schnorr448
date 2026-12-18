@@ -3,18 +3,31 @@
 from __future__ import annotations
 
 import ctypes
-from typing import Any
+from typing import Any, Union
+
+from decaf448 import (
+    ELEMENT_LEN,
+    PUBLIC_KEY_LEN,
+    SCALAR_LEN,
+    Element,
+    KeyPair,
+    PublicKey,
+    Scalar,
+    SecretKey,
+)
 
 from . import _ffi as ffi
-from .decaf448 import ELEMENT_LEN, SCALAR_LEN, Element, Scalar
 from .error import InvalidSignatureError, from_proto_status
-from .keys import PUBLIC_KEY_LEN, PublicKey, SecretKey
 from .util import (
     BytesLike,
+    ct_eq,
     decode_hex,
     fmt_hex_lower,
     fmt_hex_upper,
+    is_valid_decaf,
     require_bytes_like,
+    stage_pubkey,
+    stage_seckey,
     zeroize,
 )
 
@@ -24,6 +37,8 @@ AUX_RAND_LEN: int = ffi.SCHNORR448_AUX_RAND_LEN
 
 Digest = bytes
 AuxRand = bytes
+SignerLike = Union[SecretKey, KeyPair]
+VerifierLike = Union[PublicKey, KeyPair]
 
 
 class Signature:
@@ -46,10 +61,8 @@ class Signature:
     def from_bytes(cls, data: BytesLike) -> Signature:
         """Validate and construct a canonical 112-byte ``(R || s)`` Schnorr signature."""
         mv = require_bytes_like(data, SIGNATURE_LEN)
-        r = ffi.decaf448_element_t.from_buffer_copy(mv[:ELEMENT_LEN])
-        s = ffi.decaf448_scalar_t.from_buffer_copy(mv[ELEMENT_LEN:])
-        r_ok = ffi.decaf448_element_validate(ctypes.byref(r)) == ffi.DECAF448_OK
-        s_ok = ffi.decaf448_scalar_validate(ctypes.byref(s)) == ffi.DECAF448_OK
+        r_ok = is_valid_decaf(Element.validate, mv[:ELEMENT_LEN])
+        s_ok = is_valid_decaf(Scalar.validate, mv[ELEMENT_LEN:])
         if not r_ok or not s_ok:
             raise InvalidSignatureError()
         return cls(ffi.schnorr448_sig_t.from_buffer_copy(mv))
@@ -91,11 +104,11 @@ class Signature:
 
     def r_element(self) -> Element:
         """Return the nonce commitment ``R`` as a validated Decaf448 ``Element``."""
-        return Element(ffi.decaf448_element_t.from_buffer_copy(self.r_bytes()))
+        return Element.from_bytes(self.r_bytes())
 
     def s_scalar(self) -> Scalar:
         """Return the response scalar ``s`` as a validated ``Scalar``."""
-        return Scalar(ffi.decaf448_scalar_t.from_buffer_copy(self.s_bytes()))
+        return Scalar.from_bytes(self.s_bytes())
 
     def __copy__(self) -> Signature:
         return Signature._from_raw_copy(self._raw)
@@ -106,7 +119,7 @@ class Signature:
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Signature):
             return NotImplemented
-        return self.to_bytes() == other.to_bytes()
+        return ct_eq(self._raw.bytes, other._raw.bytes)
 
     def __lt__(self, other: Signature) -> bool:
         if not isinstance(other, Signature):
@@ -179,26 +192,52 @@ def _sign_seckey_raw(
 
 
 def sign(
-    sk: SecretKey,
+    sk: SignerLike,
     digest: BytesLike,
     aux_rand: BytesLike | None = None,
 ) -> Signature:
     """Produce a 112-byte hedged deterministic Schnorr ``Signature`` over ``digest``."""
+    if isinstance(sk, KeyPair):
+        with sk.secret_key() as owned_sk:
+            raw_sk = stage_seckey(owned_sk)
+            try:
+                return _sign_seckey_raw(raw_sk, digest, aux_rand)
+            finally:
+                zeroize(raw_sk)
     if not isinstance(sk, SecretKey):
-        raise TypeError(f"expected SecretKey, got {type(sk).__name__}")
-    return _sign_seckey_raw(sk._raw, digest, aux_rand)
+        raise TypeError(f"expected SecretKey or KeyPair, got {type(sk).__name__}")
+    raw_sk = stage_seckey(sk)
+    try:
+        return _sign_seckey_raw(raw_sk, digest, aux_rand)
+    finally:
+        zeroize(raw_sk)
 
 
-def verify(pk: PublicKey, digest: BytesLike, sig: Signature) -> None:
+def sign_deterministic(sk: SignerLike, digest: BytesLike) -> Signature:
+    """Sign a 32-byte ``digest`` deterministically (``aux_rand=None``)."""
+    return sign(sk, digest, None)
+
+
+def sign_hedged(sk: SignerLike, digest: BytesLike, aux_rand: BytesLike) -> Signature:
+    """Sign a 32-byte ``digest`` hedged with 32 bytes of auxiliary randomness ``aux_rand``."""
+    if aux_rand is None:
+        raise TypeError("aux_rand must not be None for sign_hedged")
+    return sign(sk, digest, aux_rand)
+
+
+def verify(pk: VerifierLike, digest: BytesLike, sig: Signature) -> None:
     """Strictly verify a 112-byte ``(R || s)`` Schnorr ``Signature`` over ``digest``."""
-    if not isinstance(pk, PublicKey):
-        raise TypeError(f"expected PublicKey, got {type(pk).__name__}")
+    if isinstance(pk, KeyPair):
+        pk = pk.public_key()
+    elif not isinstance(pk, PublicKey):
+        raise TypeError(f"expected PublicKey or KeyPair, got {type(pk).__name__}")
     if not isinstance(sig, Signature):
         raise TypeError(f"expected Signature, got {type(sig).__name__}")
     mv_digest = require_bytes_like(digest, DIGEST_LEN)
+    raw_pk = stage_pubkey(pk)
     raw_digest = ffi.schnorr448_digest_t.from_buffer_copy(mv_digest)
     rc = ffi.schnorr448_verify(
-        ctypes.byref(pk._raw),
+        ctypes.byref(raw_pk),
         ctypes.byref(raw_digest),
         ctypes.byref(sig._raw),
     )
@@ -233,6 +272,8 @@ __all__ = [
     "Digest",
     "Signature",
     "sign",
+    "sign_deterministic",
+    "sign_hedged",
     "verify",
     "verify_raw",
 ]

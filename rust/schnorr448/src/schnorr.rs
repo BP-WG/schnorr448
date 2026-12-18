@@ -2,13 +2,14 @@
 
 use core::{fmt, ptr, str::FromStr};
 
-use ::decaf448::{Element, PublicKey, Scalar, SecretKey};
+use ::decaf448::{
+    Element, KeyPair, PublicKey, Scalar, SecretKey,
+    hex::{decode_hex, fmt_hex_lower, fmt_hex_upper},
+    zeroize,
+};
 use schnorr448_ffi as ffi;
 
-use crate::{
-    Error, Result,
-    util::{decode_hex, fmt_hex_lower, fmt_hex_upper, zeroize},
-};
+use crate::{Error, Result};
 
 /// Canonical `(R || s)` Schnorr signature length in bytes (`112`).
 pub const SIGNATURE_LEN: usize = ffi::SCHNORR448_SIG_LEN;
@@ -217,6 +218,13 @@ impl SchnorrSigner for SecretKey {
     }
 }
 
+impl SchnorrSigner for KeyPair {
+    #[inline]
+    fn sign(&self, digest: &Digest, aux_rand: Option<&AuxRand>) -> Result<Signature> {
+        sign(self.secret_key(), digest, aux_rand)
+    }
+}
+
 impl<T: SchnorrSigner + ?Sized> SchnorrSigner for &T {
     #[inline]
     fn sign(&self, digest: &Digest, aux_rand: Option<&AuxRand>) -> Result<Signature> {
@@ -235,6 +243,13 @@ impl SchnorrVerifier for PublicKey {
     #[inline]
     fn verify(&self, digest: &Digest, signature: &Signature) -> Result<()> {
         verify(self, digest, signature)
+    }
+}
+
+impl SchnorrVerifier for KeyPair {
+    #[inline]
+    fn verify(&self, digest: &Digest, signature: &Signature) -> Result<()> {
+        verify(self.public_key(), digest, signature)
     }
 }
 

@@ -96,12 +96,9 @@ pub fn main(init: std.process.Init) !void {
     var master1 = try schnorr448.masterFromSeed(&seed1);
     var master2 = try schnorr448.masterFromSeed(&seed2);
     defer {
-        decaf448.zeroize(&master0.seckey);
-        decaf448.zeroize(&master0.chain_code);
-        decaf448.zeroize(&master1.seckey);
-        decaf448.zeroize(&master1.chain_code);
-        decaf448.zeroize(&master2.seckey);
-        decaf448.zeroize(&master2.chain_code);
+        master0.zeroize();
+        master1.zeroize();
+        master2.zeroize();
     }
 
     const xpub0 = try schnorr448.toExtendedPublic(master0);
@@ -142,19 +139,63 @@ pub fn main(init: std.process.Init) !void {
         decaf448.zeroize(&rand2);
     }
 
-    const derived_tw = try schnorr448.deriveChildPublicWithTweak(xpub0, 7);
+    var derived_tw = try schnorr448.deriveChildPublicWithTweak(xpub0, 7);
     var tweak = derived_tw.tweak;
+    derived_tw.zeroize();
     defer decaf448.zeroize(&tweak);
 
     var samples: [TRIALS]u64 = undefined;
 
     // ------------------------------------------------------------------------
-    // 1. Single-Signer Schnorr Signatures
+    // 1. KeyPair & Single-Signer Schnorr Signatures
     // ------------------------------------------------------------------------
     var sk0 = sks2[0];
     var pk0 = pks2[0];
     const valid_sig = try schnorr448.sign(sk0, digest, aux_rand);
     try schnorr448.verify(pk0, digest, valid_sig);
+
+    {
+        const iters = @max(5, 500 / scale);
+        for (0..10) |_| {
+            var kp = try schnorr448.KeyPair.fromSecretKey(sk0);
+            std.mem.doNotOptimizeAway(&kp);
+            kp.zeroize();
+        }
+        for (&samples) |*slot| {
+            const t0 = std.Io.Timestamp.now(io, .awake);
+            for (0..iters) |_| {
+                std.mem.doNotOptimizeAway(&sk0);
+                var kp = schnorr448.KeyPair.fromSecretKey(sk0) catch unreachable;
+                std.mem.doNotOptimizeAway(&kp);
+                kp.zeroize();
+            }
+            slot.* = elapsedNs(io, t0);
+        }
+        try printRow(stdout, "KeyPair.fromSecretKey", iters, recordStats(&samples, iters));
+    }
+
+    {
+        const iters = @max(5, 500 / scale);
+        var kp_base = try schnorr448.KeyPair.fromSecretKey(sk0);
+        defer kp_base.zeroize();
+        for (0..10) |_| {
+            var kp_tw = try kp_base.tweakAdd(tweak);
+            std.mem.doNotOptimizeAway(&kp_tw);
+            kp_tw.zeroize();
+        }
+        for (&samples) |*slot| {
+            const t0 = std.Io.Timestamp.now(io, .awake);
+            for (0..iters) |_| {
+                std.mem.doNotOptimizeAway(&kp_base);
+                std.mem.doNotOptimizeAway(&tweak);
+                var kp_tw = kp_base.tweakAdd(tweak) catch unreachable;
+                std.mem.doNotOptimizeAway(&kp_tw);
+                kp_tw.zeroize();
+            }
+            slot.* = elapsedNs(io, t0);
+        }
+        try printRow(stdout, "KeyPair.tweakAdd", iters, recordStats(&samples, iters));
+    }
 
     {
         const iters = @max(5, 250 / scale);
@@ -295,6 +336,30 @@ pub fn main(init: std.process.Init) !void {
     // ------------------------------------------------------------------------
     // 3. MuSig2* Multi-Signatures (Individual Stages & Full Round-Trips)
     // ------------------------------------------------------------------------
+    {
+        const iters = @max(50, 50_000 / scale);
+        var unsorted8: [8]schnorr448.PublicKey = .{
+            xpub2.pubkey, xpub0.pubkey, xpub1.pubkey, derived_tw.xpub.pubkey,
+            xpub1.pubkey, xpub2.pubkey, xpub0.pubkey, pks3[1],
+        };
+        for (0..100) |_| {
+            var tmp = unsorted8;
+            try schnorr448.sortPubkeys(&tmp);
+            std.mem.doNotOptimizeAway(&tmp);
+        }
+        for (&samples) |*slot| {
+            const t0 = std.Io.Timestamp.now(io, .awake);
+            for (0..iters) |_| {
+                std.mem.doNotOptimizeAway(&unsorted8);
+                var tmp = unsorted8;
+                schnorr448.sortPubkeys(&tmp) catch unreachable;
+                std.mem.doNotOptimizeAway(&tmp);
+            }
+            slot.* = elapsedNs(io, t0);
+        }
+        try printRow(stdout, "musig2.sortPubkeys (8 keys, CT)", iters, recordStats(&samples, iters));
+    }
+
     var ctx2 = try schnorr448.keyAgg(&pks2);
     const ctx3 = try schnorr448.keyAgg(&pks3);
 
@@ -400,6 +465,29 @@ pub fn main(init: std.process.Init) !void {
             slot.* = elapsedNs(io, t0);
         }
         try printRow(stdout, "musig2.nonceGen (hedged)", iters, recordStats(&samples, iters));
+    }
+
+    {
+        const iters = @max(5, 250 / scale);
+        var ctr: u64 = 42;
+        for (0..10) |_| {
+            var np = try schnorr448.counterNonceGen(ctr, sk0, pk0, ctx2.agg_pubkey, digest, null);
+            std.mem.doNotOptimizeAway(&np);
+            np.secnonce.zeroize();
+        }
+        for (&samples) |*slot| {
+            const t0 = std.Io.Timestamp.now(io, .awake);
+            for (0..iters) |_| {
+                std.mem.doNotOptimizeAway(&ctr);
+                std.mem.doNotOptimizeAway(&sk0);
+                std.mem.doNotOptimizeAway(&pk0);
+                var np = schnorr448.counterNonceGen(ctr, sk0, pk0, ctx2.agg_pubkey, digest, null) catch unreachable;
+                std.mem.doNotOptimizeAway(&np);
+                np.secnonce.zeroize();
+            }
+            slot.* = elapsedNs(io, t0);
+        }
+        try printRow(stdout, "musig2.counterNonceGen", iters, recordStats(&samples, iters));
     }
 
     var pns2 = [2]schnorr448.PubNonce{ np0.pubnonce, np1.pubnonce };

@@ -34,18 +34,28 @@
       "types": "./src/index.d.ts",
       "default": "./src/index.js"
     },
+    "./wasm": {
+      "types": "./src/wasm.d.ts",
+      "default": "./src/_wasm.js"
+    },
     "./schnorr448.wasm": "./wasm/schnorr448.wasm"
   },
   "files": [
-    "src/",
+    "src/**/*.js",
+    "src/**/*.d.ts",
     "wasm/schnorr448.wasm",
     "LICENSE",
     "README.md"
   ],
+  "dependencies": {
+    "decaf448": "^0.2.0"
+  },
   "scripts": {
     "build": "node scripts/build-wasm.js --out ./wasm/schnorr448.wasm",
+    "build:wasm": "node scripts/build-wasm.js --out ./wasm/schnorr448.wasm",
     "prepack": "node scripts/prepare-pack.js",
     "postpack": "node scripts/prepare-pack.js --clean",
+    "pretest": "node -e \"import('node:fs').then(fs=>{if(!fs.existsSync('node_modules/decaf448')&&fs.existsSync('../deps/decaf448.zig/js')){fs.mkdirSync('node_modules',{recursive:true});fs.symlinkSync('../../deps/decaf448.zig/js','node_modules/decaf448','dir');}})\"",
     "test": "node --test test/*.test.js"
   }
 }

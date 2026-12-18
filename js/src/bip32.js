@@ -1,9 +1,11 @@
-import { ErrorCode, Schnorr448Error } from './error.js';
-import * as ffi from './_wasm.js';
-import { PUBLIC_KEY_LEN, PublicKey, SECRET_KEY_LEN, SecretKey, TWEAK_LEN, Tweak } from './keys.js';
-import { signSeckeyRawBytes } from './schnorr.js';
 import {
   CUSTOM_INSPECT,
+  PUBLIC_KEY_LEN,
+  PublicKey,
+  SECRET_KEY_LEN,
+  SecretKey,
+  TWEAK_LEN,
+  Tweak,
   compareBytesLex,
   ctEq,
   decodeHex,
@@ -13,7 +15,10 @@ import {
   requireUint8Array,
   secretFinalizer,
   zeroize,
-} from './util.js';
+} from 'decaf448';
+import * as ffi from './_wasm.js';
+import { ErrorCode, Schnorr448Error, decodeSchnorrHex } from './error.js';
+import { AUX_RAND_LEN, signSeckeyRawBytes } from './schnorr.js';
 
 export const CHAIN_CODE_LEN = ffi.SCHNORR448_CHAINCODE_LEN;
 export const EXTENDED_KEY_LEN = SECRET_KEY_LEN + CHAIN_CODE_LEN;
@@ -41,7 +46,7 @@ export class ChainCode {
   }
 
   static fromBytes(bytes) {
-    requireFixedBytes(bytes, CHAIN_CODE_LEN, 'chain code');
+    requireFixedBytes(bytes, CHAIN_CODE_LEN, 'chain code', Schnorr448Error);
     return new ChainCode(CHAINCODE_TOKEN, bytes.slice());
   }
 
@@ -50,7 +55,7 @@ export class ChainCode {
   }
 
   static fromHex(hex) {
-    return ChainCode.fromBytes(decodeHex(hex, CHAIN_CODE_LEN, false));
+    return ChainCode.fromBytes(decodeSchnorrHex(hex, CHAIN_CODE_LEN, false, decodeHex));
   }
 
   toBytes() {
@@ -249,14 +254,14 @@ export class ExtendedSecretKey {
       );
     }
     this.#bytes = ownedBytes;
-    secretFinalizer.register(this, this.#bytes, this);
+    secretFinalizer?.register(this, this.#bytes, this);
   }
 
   static masterFromSeed(seed) {
     requireUint8Array(seed, 'seed');
     const outBytes = ffi.withScratch((arena) => {
-      const outPtr = arena.alloc(EXTENDED_KEY_LEN, true);
-      const seedPtr = arena.allocBytes(seed, true);
+      const outPtr = arena.alloc(EXTENDED_KEY_LEN);
+      const seedPtr = arena.writeBytes(seed);
       const rc = ffi.raw.schnorr448_bip32_master_from_seed(outPtr, seedPtr, seed.byteLength);
       if (rc !== ffi.SCHNORR448_OK) {
         throw Schnorr448Error.fromProtoStatus(rc, false);
@@ -285,7 +290,7 @@ export class ExtendedSecretKey {
   }
 
   static fromBytes(bytes) {
-    requireFixedBytes(bytes, EXTENDED_KEY_LEN, 'extended secret key');
+    requireFixedBytes(bytes, EXTENDED_KEY_LEN, 'extended secret key', Schnorr448Error);
     const skSlice = bytes.slice(0, SECRET_KEY_LEN);
     const ccSlice = bytes.slice(SECRET_KEY_LEN, EXTENDED_KEY_LEN);
     let sk;
@@ -308,7 +313,7 @@ export class ExtendedSecretKey {
   }
 
   static fromHex(hex) {
-    const decoded = decodeHex(hex, EXTENDED_KEY_LEN, true);
+    const decoded = decodeSchnorrHex(hex, EXTENDED_KEY_LEN, true, decodeHex);
     try {
       return ExtendedSecretKey.fromBytes(decoded);
     } finally {
@@ -348,8 +353,8 @@ export class ExtendedSecretKey {
   deriveChild(index) {
     const idx = ChildIndex._coerce(index);
     const outBytes = ffi.withScratch((arena) => {
-      const parentPtr = arena.allocBytes(this.#bytes, true);
-      const outPtr = arena.alloc(EXTENDED_KEY_LEN, true);
+      const parentPtr = arena.writeBytes(this.#bytes);
+      const outPtr = arena.alloc(EXTENDED_KEY_LEN);
       const rc = ffi.raw.schnorr448_bip32_derive_xprv(outPtr, parentPtr, idx.toRaw());
       if (rc !== ffi.SCHNORR448_OK) {
         throw Schnorr448Error.fromProtoStatus(rc, false);
@@ -401,7 +406,7 @@ export class ExtendedSecretKey {
   }
 
   signHedged(digest, auxRand) {
-    requireFixedBytes(auxRand, ffi.SCHNORR448_AUX_RAND_LEN, 'auxRand');
+    requireFixedBytes(auxRand, AUX_RAND_LEN, 'auxRand', Schnorr448Error);
     return this.sign(digest, auxRand);
   }
 
@@ -415,7 +420,7 @@ export class ExtendedSecretKey {
 
   zeroize() {
     zeroize(this.#bytes);
-    secretFinalizer.unregister(this);
+    secretFinalizer?.unregister(this);
   }
 
   [Symbol.dispose]() {
@@ -459,7 +464,7 @@ export class ExtendedPublicKey {
     const xprvBytes = xprv.toBytes();
     try {
       const outBytes = ffi.withScratch((arena) => {
-        const xprvPtr = arena.allocBytes(xprvBytes, true);
+        const xprvPtr = arena.writeBytes(xprvBytes);
         const outPtr = arena.alloc(EXTENDED_KEY_LEN);
         const rc = ffi.raw.schnorr448_bip32_xpub_from_xprv(outPtr, xprvPtr);
         if (rc !== ffi.SCHNORR448_OK) {
@@ -487,7 +492,7 @@ export class ExtendedPublicKey {
   }
 
   static fromBytes(bytes) {
-    requireFixedBytes(bytes, EXTENDED_KEY_LEN, 'extended public key');
+    requireFixedBytes(bytes, EXTENDED_KEY_LEN, 'extended public key', Schnorr448Error);
     const pk = PublicKey.fromBytes(bytes.subarray(0, PUBLIC_KEY_LEN));
     const cc = ChainCode.fromBytes(bytes.subarray(PUBLIC_KEY_LEN, EXTENDED_KEY_LEN));
     return ExtendedPublicKey.fromParts(pk, cc);
@@ -498,7 +503,7 @@ export class ExtendedPublicKey {
   }
 
   static fromHex(hex) {
-    return ExtendedPublicKey.fromBytes(decodeHex(hex, EXTENDED_KEY_LEN, false));
+    return ExtendedPublicKey.fromBytes(decodeSchnorrHex(hex, EXTENDED_KEY_LEN, false, decodeHex));
   }
 
   toBytes() {
@@ -528,7 +533,7 @@ export class ExtendedPublicKey {
   deriveChild(index) {
     const idx = ChildIndex._coerce(index);
     const outBytes = ffi.withScratch((arena) => {
-      const parentPtr = arena.allocBytes(this.#bytes);
+      const parentPtr = arena.writeBytes(this.#bytes);
       const outPtr = arena.alloc(EXTENDED_KEY_LEN);
       const rc = ffi.raw.schnorr448_bip32_derive_xpub(outPtr, parentPtr, idx.toRaw());
       if (rc !== ffi.SCHNORR448_OK) {
@@ -545,9 +550,9 @@ export class ExtendedPublicKey {
   deriveChildWithTweak(index) {
     const idx = ChildIndex._coerce(index);
     const { xpubBytes, tweakBytes } = ffi.withScratch((arena) => {
-      const parentPtr = arena.allocBytes(this.#bytes);
+      const parentPtr = arena.writeBytes(this.#bytes);
       const outXpubPtr = arena.alloc(EXTENDED_KEY_LEN);
-      const outTweakPtr = arena.alloc(TWEAK_LEN, true);
+      const outTweakPtr = arena.alloc(TWEAK_LEN);
       const rc = ffi.raw.schnorr448_bip32_derive_xpub_tweak(
         outXpubPtr,
         outTweakPtr,

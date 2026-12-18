@@ -1,12 +1,16 @@
-import { ELEMENT_LEN, SCALAR_LEN, Scalar } from './decaf448.js';
-import { ErrorCode, Schnorr448Error } from './error.js';
-import * as ffi from './_wasm.js';
-import { PUBLIC_KEY_LEN, PublicKey, SecretKey, TWEAK_LEN, Tweak } from './keys.js';
-import { AUX_RAND_LEN, DIGEST_LEN, SIGNATURE_LEN, Signature } from './schnorr.js';
 import {
   CUSTOM_INSPECT,
+  ELEMENT_LEN,
+  Element,
+  PUBLIC_KEY_LEN,
+  PublicKey,
+  Scalar,
+  SecretKey,
+  TWEAK_LEN,
+  Tweak,
   compareBytesLex,
   ctEq,
+  ctIsZero,
   decodeHex,
   encodeHexLower,
   encodeHexUpper,
@@ -14,7 +18,10 @@ import {
   requireUint8Array,
   secretFinalizer,
   zeroize,
-} from './util.js';
+} from 'decaf448';
+import * as ffi from './_wasm.js';
+import { ErrorCode, Schnorr448Error, decodeSchnorrHex, isValid } from './error.js';
+import { AUX_RAND_LEN, DIGEST_LEN, SIGNATURE_LEN, Signature } from './schnorr.js';
 
 export const SESSION_RAND_LEN = ffi.SCHNORR448_MUSIG2_SESSION_RAND_LEN;
 export const SECNONCE_LEN = ffi.SCHNORR448_MUSIG2_SECNONCE_LEN;
@@ -26,7 +33,6 @@ export const SESSION_LEN = ffi.SCHNORR448_MUSIG2_SESSION_LEN;
 
 const UINT32_MAX = 0xffffffff;
 const UINT64_MAX = 0xffffffffffffffffn;
-const ZERO_56 = new Uint8Array(PUBLIC_KEY_LEN);
 
 const SECNONCE_TOKEN = Symbol('SecNonce.internal');
 const PUBNONCE_TOKEN = Symbol('PubNonce.internal');
@@ -58,20 +64,20 @@ export class SecNonce {
       const alreadyConsumed = secnonce.#consumed;
       secnonce.#consumed = true;
       try {
-        return ffi.withScratch((arena) => {
-          const snPtr = arena.allocBytes(secnonce.#bytes, true);
+        return ffi.withScratch((arena, exp) => {
+          const snPtr = arena.writeBytes(secnonce.#bytes);
           // Wipe JS backing buffer immediately before invoking C/Wasm or validating other inputs.
           zeroize(secnonce.#bytes);
-          secretFinalizer.unregister(secnonce);
+          secretFinalizer?.unregister(secnonce);
           try {
-            return callback(arena, snPtr, alreadyConsumed);
+            return callback(arena, exp, snPtr, alreadyConsumed);
           } finally {
-            ffi.raw.decaf448_zeroize(snPtr, SECNONCE_LEN);
+            exp.decaf448_zeroize(snPtr, SECNONCE_LEN);
           }
         });
       } finally {
         zeroize(secnonce.#bytes);
-        secretFinalizer.unregister(secnonce);
+        secretFinalizer?.unregister(secnonce);
       }
     };
   }
@@ -84,7 +90,7 @@ export class SecNonce {
     }
     this.#bytes = ownedBytes;
     this.#pk = PublicKey.fromBytes(ownedBytes.subarray(112, 168));
-    secretFinalizer.register(this, this.#bytes, this);
+    secretFinalizer?.register(this, this.#bytes, this);
   }
 
   /**
@@ -111,7 +117,7 @@ export class SecNonce {
   zeroize() {
     this.#consumed = true;
     zeroize(this.#bytes);
-    secretFinalizer.unregister(this);
+    secretFinalizer?.unregister(this);
   }
 
   [Symbol.dispose]() {
@@ -147,13 +153,10 @@ export class PubNonce {
   }
 
   static fromBytes(bytes) {
-    requireFixedBytes(bytes, PUBNONCE_LEN, 'pubnonce');
-    const valid = ffi.withScratch((arena) => {
-      const ptr = arena.allocBytes(bytes);
-      const r1Ok = ffi.raw.decaf448_pubkey_validate(ptr) === ffi.DECAF448_OK;
-      const r2Ok = ffi.raw.decaf448_pubkey_validate(ptr + PUBLIC_KEY_LEN) === ffi.DECAF448_OK;
-      return r1Ok && r2Ok;
-    });
+    requireFixedBytes(bytes, PUBNONCE_LEN, 'pubnonce', Schnorr448Error);
+    const valid =
+      isValid(PublicKey.validate, bytes.subarray(0, PUBLIC_KEY_LEN)) &&
+      isValid(PublicKey.validate, bytes.subarray(PUBLIC_KEY_LEN, PUBNONCE_LEN));
     if (!valid) {
       throw new Schnorr448Error(ErrorCode.INVALID_NONCE);
     }
@@ -165,7 +168,7 @@ export class PubNonce {
   }
 
   static fromHex(hex) {
-    return PubNonce.fromBytes(decodeHex(hex, PUBNONCE_LEN, false));
+    return PubNonce.fromBytes(decodeSchnorrHex(hex, PUBNONCE_LEN, false, decodeHex));
   }
 
   toBytes() {
@@ -220,13 +223,10 @@ export class AggNonce {
   }
 
   static fromBytes(bytes) {
-    requireFixedBytes(bytes, AGGNONCE_LEN, 'aggnonce');
-    const valid = ffi.withScratch((arena) => {
-      const ptr = arena.allocBytes(bytes);
-      const r1Ok = ffi.raw.decaf448_element_validate(ptr) === ffi.DECAF448_OK;
-      const r2Ok = ffi.raw.decaf448_element_validate(ptr + ELEMENT_LEN) === ffi.DECAF448_OK;
-      return r1Ok && r2Ok;
-    });
+    requireFixedBytes(bytes, AGGNONCE_LEN, 'aggnonce', Schnorr448Error);
+    const valid =
+      isValid(Element.validate, bytes.subarray(0, ELEMENT_LEN)) &&
+      isValid(Element.validate, bytes.subarray(ELEMENT_LEN, AGGNONCE_LEN));
     if (!valid) {
       throw new Schnorr448Error(ErrorCode.INVALID_NONCE);
     }
@@ -238,7 +238,7 @@ export class AggNonce {
   }
 
   static fromHex(hex) {
-    return AggNonce.fromBytes(decodeHex(hex, AGGNONCE_LEN, false));
+    return AggNonce.fromBytes(decodeSchnorrHex(hex, AGGNONCE_LEN, false, decodeHex));
   }
 
   toBytes() {
@@ -293,12 +293,8 @@ export class PartialSignature {
   }
 
   static fromBytes(bytes) {
-    requireFixedBytes(bytes, PARTIAL_SIG_LEN, 'partial signature');
-    const ok = ffi.withScratch((arena) => {
-      const ptr = arena.allocBytes(bytes);
-      return ffi.raw.decaf448_scalar_validate(ptr) === ffi.DECAF448_OK;
-    });
-    if (!ok) {
+    requireFixedBytes(bytes, PARTIAL_SIG_LEN, 'partial signature', Schnorr448Error);
+    if (!isValid(Scalar.validate, bytes)) {
       throw new Schnorr448Error(ErrorCode.INVALID_PARTIAL_SIG);
     }
     return new PartialSignature(PSIG_TOKEN, bytes.slice());
@@ -309,7 +305,7 @@ export class PartialSignature {
   }
 
   static fromHex(hex) {
-    return PartialSignature.fromBytes(decodeHex(hex, PARTIAL_SIG_LEN, false));
+    return PartialSignature.fromBytes(decodeSchnorrHex(hex, PARTIAL_SIG_LEN, false, decodeHex));
   }
 
   toBytes() {
@@ -368,18 +364,12 @@ export class KeyAggContext {
   }
 
   static fromBytes(bytes) {
-    requireFixedBytes(bytes, KEYAGG_CTX_LEN, 'keyagg context');
+    requireFixedBytes(bytes, KEYAGG_CTX_LEN, 'keyagg context', Schnorr448Error);
     const secondSlice = bytes.subarray(144, 200);
-    const secondAllZero = ctEq(secondSlice, ZERO_56);
-
-    const valid = ffi.withScratch((arena) => {
-      const ptr = arena.allocBytes(bytes);
-      const pkOk = ffi.raw.decaf448_pubkey_validate(ptr) === ffi.DECAF448_OK;
-      const taccOk = ffi.raw.decaf448_scalar_validate(ptr + 56) === ffi.DECAF448_OK;
-      const secondOk =
-        secondAllZero || ffi.raw.decaf448_pubkey_validate(ptr + 144) === ffi.DECAF448_OK;
-      return pkOk && taccOk && secondOk;
-    });
+    const valid =
+      isValid(PublicKey.validate, bytes.subarray(0, 56)) &&
+      isValid(Tweak.validate, bytes.subarray(56, 112)) &&
+      (ctIsZero(secondSlice) || isValid(PublicKey.validate, secondSlice));
     if (!valid) {
       throw new Schnorr448Error(ErrorCode.INVALID_CONTEXT);
     }
@@ -391,7 +381,7 @@ export class KeyAggContext {
   }
 
   static fromHex(hex) {
-    return KeyAggContext.fromBytes(decodeHex(hex, KEYAGG_CTX_LEN, false));
+    return KeyAggContext.fromBytes(decodeSchnorrHex(hex, KEYAGG_CTX_LEN, false, decodeHex));
   }
 
   applyTweak(tweak) {
@@ -401,8 +391,8 @@ export class KeyAggContext {
     const twBytes = tweak.toBytes();
     try {
       const outBytes = ffi.withScratch((arena) => {
-        const ctxPtr = arena.allocBytes(this.#bytes);
-        const twPtr = arena.allocBytes(twBytes, true);
+        const ctxPtr = arena.writeBytes(this.#bytes);
+        const twPtr = arena.writeBytes(twBytes);
         const outPtr = arena.alloc(KEYAGG_CTX_LEN);
         const rc = ffi.raw.schnorr448_musig2_apply_tweak(outPtr, ctxPtr, twPtr);
         if (rc !== ffi.SCHNORR448_OK) {
@@ -468,13 +458,13 @@ function initSessionBytes(ctx, aggnonce, digest) {
   if (!(aggnonce instanceof AggNonce)) {
     throw new TypeError('Session expected an AggNonce');
   }
-  requireFixedBytes(digest, DIGEST_LEN, 'digest');
+  requireFixedBytes(digest, DIGEST_LEN, 'digest', Schnorr448Error);
 
   return ffi.withScratch((arena) => {
     const outPtr = arena.alloc(SESSION_LEN);
-    const ctxPtr = arena.allocBytes(ctx.toBytes());
-    const aggPtr = arena.allocBytes(aggnonce.toBytes());
-    const digestPtr = arena.allocBytes(digest);
+    const ctxPtr = arena.writeBytes(ctx.toBytes());
+    const aggPtr = arena.writeBytes(aggnonce.toBytes());
+    const digestPtr = arena.writeBytes(digest);
     const rc = ffi.raw.schnorr448_musig2_session_init(outPtr, ctxPtr, aggPtr, digestPtr);
     if (rc !== ffi.SCHNORR448_OK) {
       throw Schnorr448Error.fromProtoStatus(rc, true);
@@ -538,17 +528,17 @@ export class Session {
    * and zeroizing `secnonce` on both JS and Wasm sides on BOTH success and error paths.
    */
   partialSign(secnonce, sk) {
-    return consumeSecNonceInternal(secnonce, (arena, snPtr, alreadyConsumed) => {
+    return consumeSecNonceInternal(secnonce, (arena, exp, snPtr, alreadyConsumed) => {
       if (!(sk instanceof SecretKey)) {
-        ffi.raw.decaf448_zeroize(snPtr, SECNONCE_LEN);
+        exp.decaf448_zeroize(snPtr, SECNONCE_LEN);
         throw new TypeError('Session.partialSign expected a SecretKey');
       }
       const skBytes = sk.toBytes();
       try {
         const outPsigPtr = arena.alloc(PARTIAL_SIG_LEN);
-        const skPtr = arena.allocBytes(skBytes, true);
-        const sessionPtr = arena.allocBytes(this.#bytes);
-        const rc = ffi.raw.schnorr448_musig2_partial_sign(
+        const skPtr = arena.writeBytes(skBytes);
+        const sessionPtr = arena.writeBytes(this.#bytes);
+        const rc = exp.schnorr448_musig2_partial_sign(
           outPsigPtr,
           snPtr,
           skPtr,
@@ -582,10 +572,10 @@ export class Session {
       throw new TypeError('Session.partialVerify expected a PublicKey');
     }
     const rc = ffi.withScratch((arena) => {
-      const psigPtr = arena.allocBytes(psig.toBytes());
-      const pnPtr = arena.allocBytes(pubnonce.toBytes());
-      const pkPtr = arena.allocBytes(pk.toBytes());
-      const sessionPtr = arena.allocBytes(this.#bytes);
+      const psigPtr = arena.writeBytes(psig.toBytes());
+      const pnPtr = arena.writeBytes(pubnonce.toBytes());
+      const pkPtr = arena.writeBytes(pk.toBytes());
+      const sessionPtr = arena.writeBytes(this.#bytes);
       return ffi.raw.schnorr448_musig2_partial_verify(psigPtr, pnPtr, pkPtr, sessionPtr);
     });
     if (rc !== ffi.SCHNORR448_OK) {
@@ -612,10 +602,10 @@ export class Session {
     const sigBytes = ffi.withScratch((arena) => {
       const psigsPtr = arena.alloc(psigs.length * PARTIAL_SIG_LEN);
       for (let i = 0; i < psigs.length; i++) {
-        arena.writeBytes(psigsPtr + i * PARTIAL_SIG_LEN, psigs[i].toBytes());
+        arena.view(psigsPtr + i * PARTIAL_SIG_LEN, PARTIAL_SIG_LEN).set(psigs[i].toBytes());
       }
       const outSigPtr = arena.alloc(SIGNATURE_LEN);
-      const sessionPtr = arena.allocBytes(this.#bytes);
+      const sessionPtr = arena.writeBytes(this.#bytes);
       const rc = ffi.raw.schnorr448_musig2_partial_sig_agg(
         outSigPtr,
         psigsPtr,
@@ -675,7 +665,7 @@ export function sortPubkeys(pubkeys) {
   ffi.withScratch((arena) => {
     const bufPtr = arena.alloc(pubkeys.length * PUBLIC_KEY_LEN);
     for (let i = 0; i < pubkeys.length; i++) {
-      arena.writeBytes(bufPtr + i * PUBLIC_KEY_LEN, pubkeys[i].toBytes());
+      arena.view(bufPtr + i * PUBLIC_KEY_LEN, PUBLIC_KEY_LEN).set(pubkeys[i].toBytes());
     }
     const rc = ffi.raw.schnorr448_musig2_key_sort(bufPtr, pubkeys.length);
     if (rc !== ffi.SCHNORR448_OK) {
@@ -709,7 +699,7 @@ export function keyAgg(pubkeys) {
   const ctxBytes = ffi.withScratch((arena) => {
     const pksPtr = arena.alloc(pubkeys.length * PUBLIC_KEY_LEN);
     for (let i = 0; i < pubkeys.length; i++) {
-      arena.writeBytes(pksPtr + i * PUBLIC_KEY_LEN, pubkeys[i].toBytes());
+      arena.view(pksPtr + i * PUBLIC_KEY_LEN, PUBLIC_KEY_LEN).set(pubkeys[i].toBytes());
     }
     const outCtxPtr = arena.alloc(KEYAGG_CTX_LEN);
     const rc = ffi.raw.schnorr448_musig2_key_agg(outCtxPtr, pksPtr, pubkeys.length);
@@ -735,7 +725,7 @@ function attachNoncePairProps(secnonce, pubnonce) {
  * from caller-supplied 32-byte fresh `sessionRand` and optional `opts`.
  */
 export function nonceGen(sessionRand, pk, opts = {}) {
-  requireFixedBytes(sessionRand, SESSION_RAND_LEN, 'sessionRand');
+  requireFixedBytes(sessionRand, SESSION_RAND_LEN, 'sessionRand', Schnorr448Error);
   if (!(pk instanceof PublicKey)) {
     throw new TypeError('nonceGen expected a PublicKey');
   }
@@ -755,7 +745,7 @@ export function nonceGen(sessionRand, pk, opts = {}) {
     throw new TypeError('nonceGen opts.aggPubkey must be a PublicKey');
   }
   if (digest !== null) {
-    requireFixedBytes(digest, DIGEST_LEN, 'digest');
+    requireFixedBytes(digest, DIGEST_LEN, 'digest', Schnorr448Error);
   }
   if (extraIn !== null) {
     requireUint8Array(extraIn, 'extraIn');
@@ -766,18 +756,18 @@ export function nonceGen(sessionRand, pk, opts = {}) {
 
   const skBytes = seckey !== null ? seckey.toBytes() : null;
   try {
-    const { snBytes, pnBytes } = ffi.withScratch((arena) => {
-      const outSnPtr = arena.alloc(SECNONCE_LEN, true);
+    const { snBytes, pnBytes } = ffi.withScratch((arena, exp) => {
+      const outSnPtr = arena.alloc(SECNONCE_LEN);
       const outPnPtr = arena.alloc(PUBNONCE_LEN);
-      const randPtr = arena.allocBytes(sessionRand, true);
-      const skPtr = arena.allocNullableBytes(skBytes, true);
-      const pkPtr = arena.allocBytes(pk.toBytes());
-      const aggPtr = aggPubkey !== null ? arena.allocBytes(aggPubkey.toBytes()) : ffi.NULL_PTR;
-      const digestPtr = arena.allocNullableBytes(digest);
+      const randPtr = arena.writeBytes(sessionRand);
+      const skPtr = ffi.writeNullableBytes(arena, skBytes);
+      const pkPtr = arena.writeBytes(pk.toBytes());
+      const aggPtr = aggPubkey !== null ? arena.writeBytes(aggPubkey.toBytes()) : ffi.NULL_PTR;
+      const digestPtr = ffi.writeNullableBytes(arena, digest);
       const extraLen = extraIn !== null ? extraIn.byteLength : 0;
-      const extraPtr = extraLen > 0 ? arena.allocBytes(extraIn) : ffi.NULL_PTR;
+      const extraPtr = extraLen > 0 ? arena.writeBytes(extraIn) : ffi.NULL_PTR;
 
-      const rc = ffi.raw.schnorr448_musig2_nonce_gen(
+      const rc = exp.schnorr448_musig2_nonce_gen(
         outSnPtr,
         outPnPtr,
         randPtr,
@@ -789,7 +779,7 @@ export function nonceGen(sessionRand, pk, opts = {}) {
         extraLen,
       );
       if (rc !== ffi.SCHNORR448_OK) {
-        ffi.raw.decaf448_zeroize(outSnPtr, SECNONCE_LEN);
+        exp.decaf448_zeroize(outSnPtr, SECNONCE_LEN);
         throw Schnorr448Error.fromProtoStatus(rc, true);
       }
       return {
@@ -856,7 +846,7 @@ export function counterNonceGen(
     throw new TypeError('counterNonceGen aggPubkey must be a PublicKey or null');
   }
   if (digest !== null && digest !== undefined) {
-    requireFixedBytes(digest, DIGEST_LEN, 'digest');
+    requireFixedBytes(digest, DIGEST_LEN, 'digest', Schnorr448Error);
   }
   if (extraIn !== null && extraIn !== undefined) {
     requireUint8Array(extraIn, 'extraIn');
@@ -867,20 +857,20 @@ export function counterNonceGen(
 
   const skBytes = sk.toBytes();
   try {
-    const { snBytes, pnBytes } = ffi.withScratch((arena) => {
-      const outSnPtr = arena.alloc(SECNONCE_LEN, true);
+    const { snBytes, pnBytes } = ffi.withScratch((arena, exp) => {
+      const outSnPtr = arena.alloc(SECNONCE_LEN);
       const outPnPtr = arena.alloc(PUBNONCE_LEN);
-      const skPtr = arena.allocBytes(skBytes, true);
-      const pkPtr = arena.allocBytes(pk.toBytes());
+      const skPtr = arena.writeBytes(skBytes);
+      const pkPtr = arena.writeBytes(pk.toBytes());
       const aggPtr =
         aggPubkey !== null && aggPubkey !== undefined
-          ? arena.allocBytes(aggPubkey.toBytes())
+          ? arena.writeBytes(aggPubkey.toBytes())
           : ffi.NULL_PTR;
-      const digestPtr = arena.allocNullableBytes(digest);
+      const digestPtr = ffi.writeNullableBytes(arena, digest);
       const extraLen = extraIn !== null && extraIn !== undefined ? extraIn.byteLength : 0;
-      const extraPtr = extraLen > 0 ? arena.allocBytes(extraIn) : ffi.NULL_PTR;
+      const extraPtr = extraLen > 0 ? arena.writeBytes(extraIn) : ffi.NULL_PTR;
 
-      const rc = ffi.raw.schnorr448_musig2_counter_nonce_gen(
+      const rc = exp.schnorr448_musig2_counter_nonce_gen(
         outSnPtr,
         outPnPtr,
         ctr64,
@@ -892,7 +882,7 @@ export function counterNonceGen(
         extraLen,
       );
       if (rc !== ffi.SCHNORR448_OK) {
-        ffi.raw.decaf448_zeroize(outSnPtr, SECNONCE_LEN);
+        exp.decaf448_zeroize(outSnPtr, SECNONCE_LEN);
         throw Schnorr448Error.fromProtoStatus(rc, true);
       }
       return {
@@ -928,7 +918,7 @@ export function nonceAgg(pubnonces) {
   const aggBytes = ffi.withScratch((arena) => {
     const pnsPtr = arena.alloc(pubnonces.length * PUBNONCE_LEN);
     for (let i = 0; i < pubnonces.length; i++) {
-      arena.writeBytes(pnsPtr + i * PUBNONCE_LEN, pubnonces[i].toBytes());
+      arena.view(pnsPtr + i * PUBNONCE_LEN, PUBNONCE_LEN).set(pubnonces[i].toBytes());
     }
     const outAggPtr = arena.alloc(AGGNONCE_LEN);
     const rc = ffi.raw.schnorr448_musig2_nonce_agg(outAggPtr, pnsPtr, pubnonces.length);
@@ -979,9 +969,9 @@ export function deterministicSign(sk, aggOtherNonce, pubkeys, tweaks, digest, au
     tweakList = tweaks;
   }
 
-  requireFixedBytes(digest, DIGEST_LEN, 'digest');
+  requireFixedBytes(digest, DIGEST_LEN, 'digest', Schnorr448Error);
   if (auxRand !== null && auxRand !== undefined) {
-    requireFixedBytes(auxRand, AUX_RAND_LEN, 'auxRand');
+    requireFixedBytes(auxRand, AUX_RAND_LEN, 'auxRand', Schnorr448Error);
   }
 
   const skBytes = sk.toBytes();
@@ -989,26 +979,26 @@ export function deterministicSign(sk, aggOtherNonce, pubkeys, tweaks, digest, au
     const { pnBytes, psigBytes } = ffi.withScratch((arena) => {
       const outPnPtr = arena.alloc(PUBNONCE_LEN);
       const outPsigPtr = arena.alloc(PARTIAL_SIG_LEN);
-      const skPtr = arena.allocBytes(skBytes, true);
-      const aggOtherPtr = arena.allocBytes(aggOtherNonce.toBytes());
+      const skPtr = arena.writeBytes(skBytes);
+      const aggOtherPtr = arena.writeBytes(aggOtherNonce.toBytes());
       const pksPtr = arena.alloc(pubkeys.length * PUBLIC_KEY_LEN);
       for (let i = 0; i < pubkeys.length; i++) {
-        arena.writeBytes(pksPtr + i * PUBLIC_KEY_LEN, pubkeys[i].toBytes());
+        arena.view(pksPtr + i * PUBLIC_KEY_LEN, PUBLIC_KEY_LEN).set(pubkeys[i].toBytes());
       }
       let tweaksPtr = ffi.NULL_PTR;
       if (tweakList.length > 0) {
-        tweaksPtr = arena.alloc(tweakList.length * TWEAK_LEN, true);
+        tweaksPtr = arena.alloc(tweakList.length * TWEAK_LEN);
         for (let i = 0; i < tweakList.length; i++) {
           const twBytes = tweakList[i].toBytes();
           try {
-            arena.writeBytes(tweaksPtr + i * TWEAK_LEN, twBytes);
+            arena.view(tweaksPtr + i * TWEAK_LEN, TWEAK_LEN).set(twBytes);
           } finally {
             zeroize(twBytes);
           }
         }
       }
-      const digestPtr = arena.allocBytes(digest);
-      const auxPtr = arena.allocNullableBytes(auxRand, true);
+      const digestPtr = arena.writeBytes(digest);
+      const auxPtr = ffi.writeNullableBytes(arena, auxRand);
 
       const rc = ffi.raw.schnorr448_musig2_deterministic_sign(
         outPnPtr,

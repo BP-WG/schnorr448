@@ -1,82 +1,84 @@
 package org.lnpbp.schnorr448
 
+import io.cyphernet.decaf448.Decaf448Exception as CoreDecaf448Exception
+import io.cyphernet.decaf448.ELEMENT_LEN as CORE_ELEMENT_LEN
+import io.cyphernet.decaf448.Element as CoreElement
+import io.cyphernet.decaf448.KeyPair as CoreKeyPair
+import io.cyphernet.decaf448.PUBLIC_KEY_LEN as CORE_PUBLIC_KEY_LEN
+import io.cyphernet.decaf448.PublicKey as CorePublicKey
+import io.cyphernet.decaf448.SCALAR_LEN as CORE_SCALAR_LEN
+import io.cyphernet.decaf448.SECRET_KEY_LEN as CORE_SECRET_KEY_LEN
+import io.cyphernet.decaf448.Scalar as CoreScalar
+import io.cyphernet.decaf448.SecretKey as CoreSecretKey
+import io.cyphernet.decaf448.TWEAK_LEN as CORE_TWEAK_LEN
+import io.cyphernet.decaf448.Tweak as CoreTweak
+import io.cyphernet.decaf448.WIDE_SCALAR_LEN as CORE_WIDE_SCALAR_LEN
+import io.cyphernet.decaf448.compareUnsignedLex as coreCompareUnsignedLex
+import io.cyphernet.decaf448.ctEq as coreCtEq
+import io.cyphernet.decaf448.ctIsZero as coreCtIsZero
+import io.cyphernet.decaf448.decodeHex as coreDecodeHex
+import io.cyphernet.decaf448.encodeHexLower as coreEncodeHexLower
+import io.cyphernet.decaf448.encodeHexUpper as coreEncodeHexUpper
+import io.cyphernet.decaf448.orderPublicKeys as coreOrderPublicKeys
+import io.cyphernet.decaf448.sortPublicKeys as coreSortPublicKeys
+import io.cyphernet.decaf448.zeroize as coreZeroize
 import java.lang.foreign.Arena
 import java.lang.foreign.MemoryLayout
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout.JAVA_BYTE
-import java.security.MessageDigest
-import java.util.Arrays
-import java.util.HexFormat
 
-/**
- * Securely overwrites [buf] with zeros using C `decaf448_zeroize`, resisting
- * dead-store elimination.
- */
-fun zeroize(buf: ByteArray) {
-    if (buf.isEmpty()) return
-    Schnorr448Ffi.decaf448_zeroize(MemorySegment.ofArray(buf), buf.size.toLong())
-}
+// ============================================================================
+// Re-exported `io.cyphernet.decaf448` Core Types, Constants, and Helpers
+// ============================================================================
 
-/**
- * Securely overwrites [segment] with zeros using C `decaf448_zeroize`.
- * Safe no-op when [segment] is `MemorySegment.NULL` or zero-length.
- */
-fun zeroize(segment: MemorySegment) {
-    if (segment == MemorySegment.NULL) {
-        Schnorr448Ffi.decaf448_zeroize(MemorySegment.NULL, 0L)
-        return
-    }
-    val size = segment.byteSize()
-    if (size == 0L) return
-    Schnorr448Ffi.decaf448_zeroize(segment, size)
-}
+typealias Scalar = CoreScalar
+typealias Element = CoreElement
+typealias SecretKey = CoreSecretKey
+typealias PublicKey = CorePublicKey
+typealias Tweak = CoreTweak
+typealias KeyPair = CoreKeyPair
+typealias Keypair = CoreKeyPair
 
-/**
- * Compares two byte arrays in constant time with respect to their contents
- * when their lengths match (`MessageDigest.isEqual`).
- */
-fun ctEq(a: ByteArray, b: ByteArray): Boolean {
-    if (a.size != b.size) return false
-    return MessageDigest.isEqual(a, b)
-}
+const val SCALAR_LEN: Int = CORE_SCALAR_LEN
+const val WIDE_SCALAR_LEN: Int = CORE_WIDE_SCALAR_LEN
+const val ELEMENT_LEN: Int = CORE_ELEMENT_LEN
+const val SECRET_KEY_LEN: Int = CORE_SECRET_KEY_LEN
+const val PUBLIC_KEY_LEN: Int = CORE_PUBLIC_KEY_LEN
+const val TWEAK_LEN: Int = CORE_TWEAK_LEN
 
-private val HEX_LOWER_FORMAT: HexFormat = HexFormat.of()
-private val HEX_UPPER_FORMAT: HexFormat = HexFormat.of().withUpperCase()
+/** Securely overwrites [buf] with zeros using C `decaf448_zeroize`. */
+fun zeroize(buf: ByteArray) = coreZeroize(buf)
 
-internal fun encodeHexLower(bytes: ByteArray): String = HEX_LOWER_FORMAT.formatHex(bytes)
+/** Securely overwrites [segment] with zeros using C `decaf448_zeroize`. */
+fun zeroize(segment: MemorySegment) = coreZeroize(segment)
 
-internal fun encodeHexUpper(bytes: ByteArray): String = HEX_UPPER_FORMAT.formatHex(bytes)
+/** Compares two byte arrays in constant time when their lengths match. */
+fun ctEq(a: ByteArray, b: ByteArray): Boolean = coreCtEq(a, b)
 
-private fun decodeNibble(ch: Char): Int = when (ch) {
-    in '0'..'9' -> ch - '0'
-    in 'a'..'f' -> ch - 'a' + 10
-    in 'A'..'F' -> ch - 'A' + 10
-    else -> -1
-}
+/** Checks whether all bytes in [bytes] equal zero in constant time. */
+fun ctIsZero(bytes: ByteArray): Boolean = coreCtIsZero(bytes)
 
-/**
- * Decodes an exact-length hexadecimal string into `ByteArray(expectedBytes)`.
- * If [wipeOnErr] is true, any partially decoded secret bytes are zeroized on failure.
- */
-internal fun decodeHex(s: String, expectedBytes: Int, wipeOnErr: Boolean): ByteArray {
-    if (s.length != expectedBytes * 2) {
+/** Orders two [PublicKey] values in ascending unsigned lexicographical byte order. */
+fun orderPublicKeys(a: PublicKey, b: PublicKey): Pair<PublicKey, PublicKey> = coreOrderPublicKeys(a, b)
+
+/** Returns a new list of [pubkeys] sorted in ascending unsigned lexicographical byte order. */
+fun sortPublicKeys(pubkeys: List<PublicKey>): List<PublicKey> = coreSortPublicKeys(pubkeys)
+
+/** Compatibility alias matching `Signature.toHexUpper()` / `ExtendedPublicKey.toHexUpper()`. */
+fun PublicKey.toHexUpper(): String = toUpperHex()
+
+internal fun encodeHexLower(bytes: ByteArray): String = coreEncodeHexLower(bytes)
+
+internal fun encodeHexUpper(bytes: ByteArray): String = coreEncodeHexUpper(bytes)
+
+internal fun compareUnsignedLex(a: ByteArray, b: ByteArray): Int = coreCompareUnsignedLex(a, b)
+
+internal fun decodeSchnorrHex(s: String, expectedBytes: Int, wipeOnErr: Boolean): ByteArray {
+    return try {
+        coreDecodeHex(s, expectedBytes, wipeOnError = wipeOnErr)
+    } catch (_: CoreDecaf448Exception.InvalidHex) {
         throw Schnorr448Exception.InvalidHex()
     }
-    val out = ByteArray(expectedBytes)
-    var i = 0
-    while (i < expectedBytes) {
-        val hi = decodeNibble(s[i * 2])
-        val lo = decodeNibble(s[i * 2 + 1])
-        if (hi < 0 || lo < 0) {
-            if (wipeOnErr) {
-                zeroize(out)
-            }
-            throw Schnorr448Exception.InvalidHex()
-        }
-        out[i] = ((hi shl 4) or lo).toByte()
-        i++
-    }
-    return out
 }
 
 internal fun requireExactLength(bytes: ByteArray, expected: Int) {
@@ -84,6 +86,14 @@ internal fun requireExactLength(bytes: ByteArray, expected: Int) {
         throw Schnorr448Exception.InvalidLength(expected, bytes.size)
     }
 }
+
+internal inline fun isValidDecaf(block: () -> Unit): Boolean =
+    try {
+        block()
+        true
+    } catch (_: CoreDecaf448Exception) {
+        false
+    }
 
 internal fun Arena.stageBytes(layout: MemoryLayout, src: ByteArray, offset: Int = 0): MemorySegment {
     val seg = allocate(layout)
@@ -96,6 +106,3 @@ internal fun MemorySegment.readBytes(len: Int, offset: Long = 0L): ByteArray {
     MemorySegment.copy(this, JAVA_BYTE, offset, out, 0, len)
     return out
 }
-
-internal fun compareUnsignedLex(a: ByteArray, b: ByteArray): Int =
-    Arrays.compareUnsigned(a, b)
