@@ -1,0 +1,6 @@
+.dart_tool/
+build/
+dist/
+pubspec.lock
+pubspec_overrides.yaml
+zig/

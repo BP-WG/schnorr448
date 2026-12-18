@@ -3,7 +3,7 @@
 *__NB: The library has not undergone a full audit yet; use it at your own risks.
 It is strictly advised against using the library in any production system.__*
 
-A minimal, human-auditable, native Zig implementation of **hedged deterministic SHA-256 Schnorr signatures**, **HMAC-SHA256 BIP-32-like hierarchical key derivation**, and **MuSig2*** (adapted from [BIP-0327](https://github.com/bitcoin/bips/blob/master/bip-0327.mediawiki)) over the **Decaf448** prime-order elliptic curve group ([RFC 9496](https://www.rfc-editor.org/rfc/rfc9496)), built strictly on top of [`decaf448.zig`](https://github.com/cyphernet-labs/decaf448.zig). Exports a pure Zig module (`schnorr448`), a freestanding static C library (`libschnorr448.a` + `include/schnorr448.h`), and idiomatic wrappers for **Rust** (`rust/`), **Swift** (`swift/`), **Kotlin** (`kotlin/`), **Python** (`python/`), and **JavaScript / TypeScript** (`js/`) built directly on top of the corresponding `decaf448` language libraries.
+A minimal, human-auditable, native Zig implementation of **hedged deterministic SHA-256 Schnorr signatures**, **HMAC-SHA256 BIP-32-like hierarchical key derivation**, and **MuSig2*** (adapted from [BIP-0327](https://github.com/bitcoin/bips/blob/master/bip-0327.mediawiki)) over the **Decaf448** prime-order elliptic curve group ([RFC 9496](https://www.rfc-editor.org/rfc/rfc9496)), built strictly on top of [`decaf448.zig`](https://github.com/cyphernet-labs/decaf448.zig). Exports a pure Zig module (`schnorr448`), a freestanding static C library (`libschnorr448.a` + `include/schnorr448.h`), and idiomatic wrappers for **Rust** (`rust/`), **Swift** (`swift/`), **Kotlin** (`kotlin/`), **Python** (`python/`), **JavaScript / TypeScript** (`js/`), **Go** (`go/`), and **Flutter / Dart** (`flutter/`) built directly on top of the corresponding `decaf448` language libraries.
 
 This library uses its own Decaf448 signature, key derivation and multisignature formats. Bitcoin implementations of BIPs 340, 32 and 327 use different keys and transcripts. See the [standards review and test results](docs/audit-astra6.3max-361113.md) for the differences and the limits of the checks.
 
@@ -24,7 +24,7 @@ Designed for security-critical systems, hardware wallets, and bare-metal embedde
 | Hedged deterministic Schnorr sign & strict non-malleable verify (32-byte digests) | Arbitrary-length streaming message signing (callers pre-hash to 32 bytes) |
 | HMAC-SHA256 BIP-32-like `xprv`/`xpub` derivation + non-hardened child tweak export | X448 Diffie-Hellman, ECIES, or encryption schemes |
 | MuSig2* adapted from BIP-0327, $n$-of-$n$ multi-signatures, tweaking, blame, counter & stateless modes | Threshold ($t$-of-$n$) signatures (FROST), interactive DKG, or batch verification |
-| Freestanding typed C99/C11/C++ static library & zero-dependency Rust, Swift, Kotlin, Python & JS/Wasm wrappers | BIP-39 mnemonics, Base58/Bech32 serialization, OS RNG, or heap allocation |
+| Freestanding typed C99/C11/C++ static library & zero-dependency Rust, Swift, Kotlin, Python, JS/Wasm, Go & Flutter/Dart wrappers | BIP-39 mnemonics, Base58/Bech32 serialization, OS RNG, or heap allocation |
 
 ---
 
@@ -167,6 +167,12 @@ PYTHONPATH=python/src python3 -m unittest discover -s python/tests -v
 
 # Build Wasm & test JavaScript / TypeScript ESM package (`js/`)
 (cd js && npm test)
+
+# Build and test Go 1.24+ cgo module (`go/`)
+./go/scripts/test.sh
+
+# Build and test Flutter / Dart 3.10+ Build Hooks FFI package (`flutter/`)
+./flutter/scripts/test.sh
 ```
 
 ---
@@ -397,7 +403,7 @@ pub fn musig2_example(
 }
 ```
 
-### Swift, Kotlin, Python & JavaScript Wrappers
+### Swift, Kotlin, Python, JavaScript, Go & Flutter/Dart Wrappers
 
 Each language binding depends directly on the corresponding `decaf448` (`v0.2.0`) language library — re-exporting `Scalar`, `Element`, `SecretKey`, `PublicKey`, `Tweak`, `KeyPair` / `Keypair`, `orderPublicKeys` / `sortPublicKeys`, and `Decaf448Error` / `Decaf448Exception` without duplicating core group or key wrappers — and compiles only the 18 protocol `schnorr448_*` C ABI functions:
 
@@ -407,8 +413,10 @@ Each language binding depends directly on the corresponding `decaf448` (`v0.2.0`
 | [`kotlin/`](kotlin/README.md) | `schnorr448` (`org.lnpbp:schnorr448`) | `api("io.cyphernet:decaf448:0.2.0")`; JDK 22+ Project Panama FFM (`libschnorr448` + `Decaf448Native`), `Schnorr448Exception : Decaf448Exception`, off-heap `SecretSegment` for `ExtendedSecretKey` & single-use `SecNonce`. |
 | [`python/`](python/README.md) | `schnorr448` | `decaf448>=0.2.0,<0.3` (abi3 PyO3 wheel) + `libschnorr448` `ctypes` (`py3-none-<platform>` wheels); `Schnorr448Error(Decaf448Error)`, single-use `SecNonce`, `weakref.finalize` + context-manager zeroization. |
 | [`js/`](js/README.md) | `schnorr448` | `"decaf448": "^0.2.0"` + `decaf448/wasm` `createWasmRuntime` (`wasm/schnorr448.wasm` + `.d.ts` module augmentation); `Schnorr448Error extends Decaf448Error`, `ScratchArena` wipe, `[Symbol.dispose]` + `FinalizationRegistry`. |
+| [`go/`](go/README.md) | `github.com/BP-WG/schnorr448/go` (`package schnorr448`) | `github.com/cyphernet-labs/decaf448.zig/go` `v0.2.0`; Go 1.24+ cgo (`libschnorr448` dynamic in dev / 6-platform static `.a` in release), type-aliased `Error = decaf448.Error`, off-heap `SecretBuffer` + `runtime.AddCleanup` for `ExtendedSecretKey` & single-use `SecNonce`. |
+| [`flutter/`](flutter/README.md) | `schnorr448` (`package:schnorr448/schnorr448.dart`) | `decaf448: ^0.2.0`; Dart 3.10+ Build Hooks (`hooks` + `code_assets`, 12 mobile/desktop targets) + leaf `@Native(..., isLeaf: true)` FFI, `Schnorr448Exception extends Decaf448Exception`, off-heap `SecretPointer` + `NativeFinalizer` for `ExtendedSecretKey` & single-use `SecNonce`. |
 
-See [`docs/publishing.md`](docs/publishing.md) for instructions on building release distributions and publishing all `schnorr448` packages to Swift Package Registry / Swift Package Index, PyPI, Maven Central, and npm.
+See [`docs/publishing.md`](docs/publishing.md) for instructions on building release distributions and publishing all `schnorr448` packages to Swift Package Registry / Swift Package Index, PyPI, Maven Central, npm, `pkg.go.dev`, and `pub.dev`.
 
 ---
 
@@ -559,11 +567,11 @@ Check these eight high-risk MuSig2* invariants line-by-line:
 4. **In-place aliasing, error atomicity & wiping**:
    - Confirm every output-writing function stages inputs/outputs on the stack before writing `out.*` and wipes all staged secrets (`sk`, `chain_code`, `aux_rand`, `session_rand`, `tweak`, `secnonce`) via `defer`.
 
-#### Phase 7 — Build Graph & Language FFI Verification: `build.zig`, `build.zig.zon`, `rust/`, `swift/`, `kotlin/`, `python/`, `js/`
+#### Phase 7 — Build Graph & Language FFI Verification: `build.zig`, `build.zig.zon`, `rust/`, `swift/`, `kotlin/`, `python/`, `js/`, `go/`, `flutter/`
 
 1. Confirm `libschnorr448.a` and `check-embedded` use `.link_libc = false` and are rooted at `src/c_api.zig` (while the public Zig module `schnorr448` is rooted at `src/root.zig`).
 2. Confirm `dual_lib_tests` in `build.zig` links **both** `libdecaf448.a` and `libschnorr448.a` through translated headers and exercises BIP-32 tweak + MuSig2* + `schnorr448_verify`.
-3. Confirm `Scalar`, `Element`, `SecretKey`, `PublicKey`, `Tweak` (in `decaf448`) and all `rust/schnorr448/src/musig2.rs` newtypes are `#[repr(transparent)]` with compile-time layout assertions, `SecNonce` is single-use across all language wrappers (move-only in Rust and Swift `~Copyable`; unconditionally zeroized and invalidated in Kotlin, Python, and JavaScript) and wipes on drop/close/finalization, and empty slices never pass dangling pointers across FFI.
+3. Confirm `Scalar`, `Element`, `SecretKey`, `PublicKey`, `Tweak` (in `decaf448`) and all `rust/schnorr448/src/musig2.rs` newtypes are `#[repr(transparent)]` with compile-time layout assertions, `SecNonce` is single-use across all language wrappers (move-only in Rust and Swift `~Copyable`; unconditionally zeroized and invalidated in Kotlin, Python, JavaScript, Go, and Flutter/Dart) and wipes on drop/close/finalization, and empty slices never pass dangling pointers across FFI.
 
 ---
 

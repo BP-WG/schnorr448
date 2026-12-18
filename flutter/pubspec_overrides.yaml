@@ -1,0 +1,3 @@
+dependency_overrides:
+  decaf448:
+    path: ../deps/decaf448.zig/flutter

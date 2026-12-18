@@ -1,0 +1,35 @@
+name: schnorr448
+description: >-
+  Hedged deterministic SHA-256 Schnorr signatures, HMAC-SHA256 BIP-32 key
+  derivation, and MuSig2* (BIP-0327) multi-signatures over Decaf448 (RFC 9496).
+version: 0.2.0
+homepage: https://github.com/BP-WG/schnorr448
+repository: https://github.com/BP-WG/schnorr448/tree/master/flutter
+issue_tracker: https://github.com/BP-WG/schnorr448/issues
+
+topics:
+  - cryptography
+  - schnorr
+  - musig2
+  - bip32
+  - decaf448
+
+platforms:
+  android:
+  ios:
+  linux:
+  macos:
+  windows:
+
+environment:
+  sdk: ^3.10.0
+
+dependencies:
+  code_assets: ^2.0.0
+  decaf448: ^0.2.0
+  ffi: ^2.1.4
+  hooks: ^2.2.0
+
+dev_dependencies:
+  flutter_lints: ^6.0.0
+  test: ^1.28.0

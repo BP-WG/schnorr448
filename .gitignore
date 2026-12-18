@@ -22,3 +22,8 @@ swift/Artifacts/
 js/wasm/
 node_modules/
 *.wasm
+go/prebuilt/
+flutter/.dart_tool/
+flutter/build/
+flutter/prebuilt/
+flutter/pubspec.lock

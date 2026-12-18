@@ -1,6 +1,6 @@
 # Publishing `schnorr448` Language Packages
 
-All four wrapper packages use the canonical package/artifact name **`schnorr448`** and bundle precompiled native/WebAssembly artifacts built via Zig `0.17.1` so downstream users **do not need Zig installed** when installing from a package registry:
+All six higher-level wrapper packages use the canonical package/artifact name **`schnorr448`** and bundle precompiled native/WebAssembly artifacts built via Zig `0.17.1` so downstream users **do not need Zig installed** when installing from a package registry:
 
 | Language | Package / Artifact Name | Target Registry | Bundled Binary Artifacts | Staging / Build Command |
 | --- | --- | --- | --- | --- |
@@ -8,6 +8,8 @@ All four wrapper packages use the canonical package/artifact name **`schnorr448`
 | **Python** | `schnorr448` | PyPI (`pypi.org`) | Symlink-free `sdist` + 8 `py3-none-<platform>` wheels (macOS, `manylinux`, `musllinux`, Windows) | `./python/scripts/build_dist.py` |
 | **Kotlin / JVM** | `schnorr448` (`org.lnpbp:schnorr448`) | Sonatype Maven Central Portal (`central.sonatype.com`) | Cross-platform shared libs in JAR + `-sources.jar` + `-javadoc.jar` + `.pom` + GPG `.asc` + checksums | `./kotlin/scripts/package-maven.sh --sign` |
 | **JavaScript / TS** | `schnorr448` | npm (`npmjs.com`) | Universal zero-import `wasm32-freestanding` module (`wasm/schnorr448.wasm`, ~66 KB) + `.d.ts` types | `(cd js && npm pack)` |
+| **Go** | `github.com/BP-WG/schnorr448/go` | Go Module Proxy (`pkg.go.dev`) | 6 zero-`libc` static `libschnorr448.a` archives (`darwin`/`linux`/`windows` × `amd64`/`arm64`) | `./go/scripts/package.sh` |
+| **Flutter / Dart** | `schnorr448` | `pub.dev` | 12 `CodeAsset` binaries across Android, iOS (+ Simulators), macOS, Linux & Windows | `./flutter/scripts/package.sh` |
 
 ---
 
@@ -202,6 +204,32 @@ npm publish --access public
 
 ---
 
+## 5. Go — `pkg.go.dev` (`github.com/BP-WG/schnorr448/go`)
+
+`./go/scripts/package.sh` cross-compiles zero-`libc` static `libschnorr448.a` archives across all 6 desktop/server Go targets (`darwin_arm64`, `darwin_amd64`, `linux_amd64`, `linux_arm64`, `windows_amd64`, `windows_arm64`), copies `schnorr448.h` and `decaf448.h` into `include/`, strips the local `replace` directive from `go.mod`, and verifies static linking alongside `libdecaf448.a` with `ZIG=/nonexistent`:
+
+```sh
+./go/scripts/package.sh --version 0.2.0
+# Stages clean, symlink-free Go module at go/dist/schnorr448
+```
+
+Commit the staged `go/` tree on a release branch/tag and push tag `go/v0.2.0` so `go get github.com/BP-WG/schnorr448/go@v0.2.0` resolves cleanly via `proxy.golang.org`.
+
+---
+
+## 6. Flutter & Dart — `pub.dev` (`schnorr448`)
+
+`./flutter/scripts/package.sh` cross-compiles all 12 Flutter/Dart `CodeAsset` variants (Android `arm64`/`arm`/`x64`, iOS `arm64` static + `arm64`/`x64` simulators, macOS `arm64`/`x64`, Linux `x64`/`arm64`, Windows `x64`/`arm64`), omits local `pubspec_overrides.yaml`, and verifies `dart analyze --fatal-infos` + `dart test` with `ZIG=/nonexistent`:
+
+```sh
+./flutter/scripts/package.sh --version 0.2.0
+cd flutter/dist/schnorr448
+dart pub publish --dry-run
+dart pub publish
+```
+
+---
+
 ## Version Bump Checklist
 
 When releasing a new version `X.Y.Z`, update the version string in:
@@ -211,3 +239,5 @@ When releasing a new version `X.Y.Z`, update the version string in:
 - `python/pyproject.toml` (`version = "X.Y.Z"`)
 - `kotlin/build.gradle.kts` (`default` `mavenVersion`) or pass `--version X.Y.Z` to `./kotlin/scripts/package-maven.sh`
 - `js/package.json` (`"version": "X.Y.Z"`)
+- `go/`: pass `--version X.Y.Z` to `./go/scripts/package.sh` and tag `go/vX.Y.Z`
+- `flutter/pubspec.yaml` (`version: X.Y.Z`) and `flutter/CHANGELOG.md` (or pass `--version X.Y.Z` to `./flutter/scripts/package.sh`)
