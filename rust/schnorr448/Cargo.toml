@@ -15,8 +15,8 @@ default = ["std"]
 std = ["decaf448/std"]
 
 [dependencies]
-decaf448 = { version = "0.2.0", path = "../../deps/decaf448.zig/rust/decaf448", default-features = false }
-schnorr448-ffi = { version = "0.2.0", path = "../schnorr448-ffi" }
+decaf448 = { version = "0.3.0", path = "../../deps/decaf448.zig/rust/decaf448", default-features = false }
+schnorr448-ffi = { version = "0.3.0", path = "../schnorr448-ffi" }
 
 [lints]
 workspace = true
